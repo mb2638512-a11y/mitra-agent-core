@@ -2,6 +2,7 @@
 //! it does not download or decode media by itself.
 
 use crate::{
+    media_processing::ClipWindow,
     pipeline::{
         ContentGenerator, GeneratedContent, PipelineError, TranscriptSegment, VideoAnalysis,
     },
