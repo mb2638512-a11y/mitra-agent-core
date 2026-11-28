@@ -13,7 +13,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv6Addr},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -225,7 +225,7 @@ fn unix_now() -> u64 {
 }
 
 fn api_error(error: AgentError) -> (StatusCode, Json<serde_json::Value>) {
-    let status = match error {
+    let status = match &error {
         AgentError::NotFound => StatusCode::NOT_FOUND,
         AgentError::InvalidTransition | AgentError::InvalidUrl(_) | AgentError::HttpsRequired => {
             StatusCode::BAD_REQUEST
