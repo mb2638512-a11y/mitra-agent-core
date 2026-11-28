@@ -1,0 +1,53 @@
+name: OmniContent Rust checks
+
+on:
+  push:
+    branches: [main, "feature/omnicontent-rust-agent"]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/omnicontent-agent/**"
+      - ".github/workflows/omnicontent-rust.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/omnicontent-agent/**"
+      - ".github/workflows/omnicontent-rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: omnicontent-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Format, lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Apply rustfmt
+        run: cargo fmt --all
+      - name: Commit formatting on feature branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/omnicontent-rust-agent'
+        run: |
+          if ! git diff --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -A
+            git commit -m 'Apply rustfmt to OmniContent Rust agent'
+            git push
+          fi
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy -p mitra-omnicontent-agent --all-targets
+      - name: Tests
+        run: cargo test -p mitra-omnicontent-agent
