@@ -583,7 +583,22 @@ async fn generate_content(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RenderClipsRequest {\n    pub transcript: Vec<crate::pipeline::TranscriptSegment>,\n}\n\n#[derive(Debug, Clone, Serialize, Deserialize)]\npub struct RenderedClipRecord {\n    pub id: Uuid,\n    pub job_id: Uuid,\n    pub title: String,\n    pub start_ms: u64,\n    pub end_ms: u64,\n    pub bytes: u64,\n}\n\n#[derive(Debug, Clone, Serialize, Deserialize)]\npub struct MediaRecord {
+pub struct RenderClipsRequest {
+    pub transcript: Vec<crate::pipeline::TranscriptSegment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenderedClipRecord {
+    pub id: Uuid,
+    pub job_id: Uuid,
+    pub title: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaRecord {
     pub id: Uuid,
     pub job_id: Uuid,
     pub content_type: String,
