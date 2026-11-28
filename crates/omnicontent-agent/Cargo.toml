@@ -1,9 +1,10 @@
 [package]
 name = "mitra-omnicontent-agent"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 description = "Rust-native video-to-multichannel-content agent for MITRA"
-license = "MIT"
+license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 axum = "0.7"
@@ -23,3 +24,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+[lints]
+workspace = true
