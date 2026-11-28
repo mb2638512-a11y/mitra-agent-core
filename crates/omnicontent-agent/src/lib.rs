@@ -311,7 +311,7 @@ impl AppState {
             return Err(AgentError::InvalidTransition);
         }
         let row: Option<(String,)> = sqlx::query_as(
-            "SELECT storage_path FROM content_media WHERE job_id = ? AND content_type LIKE 'video/%' ORDER BY created_at_unix ASC LIMIT 1"
+            "SELECT storage_path FROM content_media WHERE job_id = ? AND content_type LIKE 'video/%' ORDER BY created_at_unix ASC, rowid ASC LIMIT 1"
         ).bind(id.to_string()).fetch_optional(&self.pool).await
             .map_err(|error| AgentError::Database(error.to_string()))?;
         let (stored_path,) = row.ok_or(AgentError::NotFound)?;
@@ -338,11 +338,15 @@ impl AppState {
             .await
             .map_err(|error| AgentError::Media(error.to_string()))?;
 
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| AgentError::Database(error.to_string()))?;
+        let mut transaction = match self.pool.begin().await {
+            Ok(transaction) => transaction,
+            Err(error) => {
+                for item in &rendered {
+                    let _ = tokio::fs::remove_file(&item.path).await;
+                }
+                return Err(AgentError::Database(error.to_string()));
+            }
+        };
         let mut records = Vec::with_capacity(rendered.len());
         for clip in &rendered {
             let record = RenderedClipRecord {
