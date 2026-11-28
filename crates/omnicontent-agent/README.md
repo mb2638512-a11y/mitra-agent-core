@@ -50,7 +50,15 @@ Example job-creation request:
   "language": "en"
 }
 
-Generation request after creating a job:\n\n```json\n{ "source_context": "Paste the video transcript or captions here." }\n```\n\nA successful generation returns the job with generated assets and status `ready_for_review`. The agent does not publish them automatically.\n\n## Not yet implemented
+Generation request after creating a job:
+
+```json
+{ "source_context": "Paste the video transcript or captions here." }
+```
+
+A successful generation returns the job with generated assets and status `ready_for_review`. The agent does not publish them automatically.
+
+## Not yet implemented
 
 This is not yet a complete video-generation product. Actual media fetching, DNS-pinned SSRF-safe downloads, automatic speech transcription, FFmpeg rendering, asset storage/editor, translations and OAuth publishing still require concrete adapters. The Gemini adapter currently generates from text context supplied by the caller; it does not fetch video files or render clips. Publishing must remain approval-gated, use scoped OAuth credentials,
 provider idempotency and audit receipts. Do not expose this local service to
