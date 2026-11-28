@@ -1,7 +1,7 @@
 //! Gemini generateContent adapter. It consumes supplied transcript/context text;
 //! it does not download or decode media by itself.
 
-use crate::{pipeline::{ContentGenerator, GeneratedContent, PipelineError, TranscriptSegment, VideoAnalysis}, ContentAsset, ContentJob, OutputKind};
+use crate::{pipeline::{GeneratedContent, PipelineError, TranscriptSegment, VideoAnalysis}, ContentAsset, ContentJob, OutputKind};
 use reqwest::{header::HeaderMap, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
