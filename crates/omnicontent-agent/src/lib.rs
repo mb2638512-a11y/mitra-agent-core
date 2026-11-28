@@ -258,14 +258,24 @@ async fn generate_content(
         if job.status != JobStatus::Queued {
             return Err(AgentError::InvalidTransition);
         }
-        state.transition(id, JobStatus::Analyzing).await?;
         let generator = crate::gemini::GeminiClient::from_env()
             .map_err(|error| AgentError::Provider(error.to_string()))?;
-        let analysis = crate::pipeline::ContentGenerator::analyze(&generator, &job, &request.source_context)
-            .await.map_err(|error| AgentError::Provider(error.to_string()))?;
+        state.transition(id, JobStatus::Analyzing).await?;
+        let analysis = match crate::pipeline::ContentGenerator::analyze(&generator, &job, &request.source_context).await {
+            Ok(analysis) => analysis,
+            Err(error) => {
+                let _ = state.transition(id, JobStatus::Failed).await;
+                return Err(AgentError::Provider(error.to_string()));
+            }
+        };
         state.transition(id, JobStatus::GeneratingAssets).await?;
-        let generated = crate::pipeline::ContentGenerator::generate(&generator, &job, &analysis)
-            .await.map_err(|error| AgentError::Provider(error.to_string()))?;
+        let generated = match crate::pipeline::ContentGenerator::generate(&generator, &job, &analysis).await {
+            Ok(generated) => generated,
+            Err(error) => {
+                let _ = state.transition(id, JobStatus::Failed).await;
+                return Err(AgentError::Provider(error.to_string()));
+            }
+        };
         state.save_generated_assets(id, generated.assets).await
     }.await;
     result.map(Json).map_err(api_error)
