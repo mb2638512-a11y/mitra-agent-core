@@ -6,7 +6,7 @@ pub mod gemini;
 use axum::{extract::{Path, State}, http::StatusCode, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::{sqlite::{SqliteConnectOptions, SqlitePoolOptions}, SqlitePool};
-use std::{net::IpAddr, str::FromStr, time::{SystemTime, UNIX_EPOCH}};
+use std::{net::IpAddr, path::PathBuf, str::FromStr, time::{SystemTime, UNIX_EPOCH}};
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
@@ -73,14 +73,20 @@ pub enum AgentError {
     Database(String),
     #[error("content provider error: {0}")]
     Provider(String),
+    #[error("media acquisition error: {0}")]
+    Media(String),
 }
 
 #[derive(Clone)]
-pub struct AppState { pool: SqlitePool }
+pub struct AppState { pool: SqlitePool, media_root: PathBuf }
 
 impl AppState {
     /// Open a SQLite database. Use sqlite::memory: for isolated tests.
     pub async fn open(database_url: &str) -> Result<Self, AgentError> {
+        Self::open_with_media_root(database_url, "data/media").await
+    }
+
+    pub async fn open_with_media_root(database_url: &str, media_root: impl Into<PathBuf>) -> Result<Self, AgentError> {
         let options = SqliteConnectOptions::from_str(database_url)
             .map_err(|error| AgentError::Database(error.to_string()))?
             .create_if_missing(true);
@@ -96,7 +102,19 @@ impl AppState {
             )"
         ).execute(&pool).await
             .map_err(|error| AgentError::Database(error.to_string()))?;
-        Ok(Self { pool })
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS content_media (
+                id TEXT PRIMARY KEY NOT NULL,
+                job_id TEXT NOT NULL,
+                storage_path TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                bytes INTEGER NOT NULL,
+                created_at_unix INTEGER NOT NULL,
+                FOREIGN KEY(job_id) REFERENCES content_jobs(id)
+            )"
+        ).execute(&pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        Ok(Self { pool, media_root: media_root.into() })
     }
 
     pub async fn create_job(&self, request: AtomizeRequest) -> Result<ContentJob, AgentError> {
@@ -141,6 +159,51 @@ impl AppState {
         rows.into_iter().map(|(payload,)| {
             serde_json::from_str(&payload).map_err(|error| AgentError::Database(error.to_string()))
         }).collect()
+    }
+
+    pub async fn download_source(&self, id: Uuid) -> Result<MediaRecord, AgentError> {
+        let job = self.get_job(id).await?;
+        if job.status != JobStatus::Queued && job.status != JobStatus::Downloading {
+            return Err(AgentError::InvalidTransition);
+        }
+        self.transition(id, JobStatus::Downloading).await?;
+        let downloader = crate::media::MediaDownloader::new(self.media_root.clone());
+        let downloaded = match downloader.download(&job.source_url).await {
+            Ok(media) => media,
+            Err(error) => {
+                let _ = self.transition(id, JobStatus::Failed).await;
+                return Err(AgentError::Media(error.to_string()));
+            }
+        };
+        let record = MediaRecord {
+            id: downloaded.id,
+            job_id: id,
+            content_type: downloaded.content_type,
+            bytes: downloaded.bytes,
+        };
+        let result = sqlx::query(
+            "INSERT INTO content_media (id, job_id, storage_path, content_type, bytes, created_at_unix) VALUES (?, ?, ?, ?, ?, ?)"
+        )
+        .bind(record.id.to_string())
+        .bind(id.to_string())
+        .bind(downloaded.path.to_string_lossy().to_string())
+        .bind(&record.content_type)
+        .bind(record.bytes as i64)
+        .bind(unix_now() as i64)
+        .execute(&self.pool).await;
+        if let Err(error) = result {
+            let _ = tokio::fs::remove_file(downloaded.path).await;
+            return Err(AgentError::Database(error.to_string()));
+        }
+        Ok(record)
+    }
+
+    pub async fn get_media_path(&self, id: Uuid) -> Result<PathBuf, AgentError> {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT storage_path FROM content_media WHERE id = ?"
+        ).bind(id.to_string()).fetch_optional(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        row.map(|(path,)| PathBuf::from(path)).ok_or(AgentError::NotFound)
     }
 
     pub async fn save_generated_assets(&self, id: Uuid, assets: Vec<ContentAsset>) -> Result<ContentJob, AgentError> {
@@ -224,7 +287,7 @@ fn api_error(error: AgentError) -> (StatusCode, Json<serde_json::Value>) {
             StatusCode::BAD_REQUEST,
         AgentError::PrivateHost => StatusCode::FORBIDDEN,
         AgentError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        AgentError::Provider(_) => StatusCode::BAD_GATEWAY,
+        AgentError::Provider(_) | AgentError::Media(_) => StatusCode::BAD_GATEWAY,
     };
     (status, Json(serde_json::json!({ "error": error.to_string() })))
 }
@@ -282,6 +345,21 @@ async fn generate_content(
     result.map(Json).map_err(api_error)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaRecord {
+    pub id: Uuid,
+    pub job_id: Uuid,
+    pub content_type: String,
+    pub bytes: u64,
+}
+
+async fn download_content_source(
+    State(state): State<AppState>, Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<MediaRecord>), (StatusCode, Json<serde_json::Value>)> {
+    state.download_source(id).await
+        .map(|media| (StatusCode::CREATED, Json(media))).map_err(api_error)
+}
+
 async fn list_content_jobs(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ContentJob>>, (StatusCode, Json<serde_json::Value>)> {
@@ -301,6 +379,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/content", get(list_content_jobs))
         .route("/api/v1/content/:id", get(get_content_job))
         .route("/api/v1/content/:id/generate", post(generate_content))
+        .route("/api/v1/content/:id/download", post(download_content_source))
         .with_state(state)
 }
 
