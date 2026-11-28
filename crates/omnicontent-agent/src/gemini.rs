@@ -5,7 +5,8 @@ use crate::{pipeline::{ContentGenerator, GeneratedContent, PipelineError, Transc
 use reqwest::{header::HeaderMap, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{env, time::Duration};
+use std::{env, path::Path, time::Duration};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 #[derive(Clone)]
 pub struct GeminiClient {
@@ -50,6 +51,14 @@ struct AnalysisPayload {
     transcript: Vec<TranscriptSegment>,
     #[serde(default)]
     language: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AudioTranscriptPayload {
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    segments: Vec<TranscriptSegment>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +126,87 @@ impl GeminiClient {
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| PipelineError::Provider("Gemini response contained no text candidate".into()))?;
         Ok(strip_json_fence(&text).to_owned())
+    }
+
+    /// Transcribe an MP3 produced by the bounded local FFmpeg adapter.
+    /// Audio bytes are sent inline to Gemini and are not stored in the job DB.
+    pub async fn transcribe_audio(
+        &self,
+        audio_path: &Path,
+        requested_language: &str,
+    ) -> Result<VideoAnalysis, PipelineError> {
+        let metadata = tokio::fs::metadata(audio_path).await
+            .map_err(|error| PipelineError::Provider(format!("audio file unavailable: {error}")))?;
+        if metadata.len() == 0 || metadata.len() > 18 * 1024 * 1024 {
+            return Err(PipelineError::Provider("audio file must be between 1 byte and 18 MiB".into()));
+        }
+        let audio = tokio::fs::read(audio_path).await
+            .map_err(|error| PipelineError::Provider(format!("audio read failed: {error}")))?;
+        let encoded = STANDARD.encode(audio);
+        let prompt = format!(
+            "Transcribe this audio accurately. Return ONLY JSON with keys language and segments. Each segment must have start_ms, end_ms, text. Preserve the spoken language and do not translate. Use millisecond timestamps, chronological order, and concise natural segments. Requested language hint: {}. If a word is unclear, mark it conservatively rather than inventing it.",
+            requested_language
+        );
+        let endpoint = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+            self.model
+        );
+        let request = serde_json::json!({
+            "contents": [{
+                "parts": [
+                    {"text": prompt},
+                    {"inlineData": {"mimeType": "audio/mpeg", "data": encoded}}
+                ]
+            }],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json"
+            }
+        });
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-goog-api-key",
+            self.api_key.parse().map_err(|_| PipelineError::Provider("invalid Gemini API key header".into()))?,
+        );
+        let response = self.http.post(endpoint).headers(headers).json(&request).send().await
+            .map_err(|error| PipelineError::Provider(format!("Gemini transcription request failed: {error}")))?;
+        let status = response.status();
+        let body: Value = response.json().await
+            .map_err(|error| PipelineError::Provider(format!("Gemini returned invalid transcription JSON: {error}")))?;
+        if !status.is_success() {
+            let message = body.pointer("/error/message").and_then(Value::as_str)
+                .unwrap_or("Gemini transcription request was rejected");
+            return Err(PipelineError::Provider(format!("Gemini HTTP {}: {}", status.as_u16(), message)));
+        }
+        let text = body.pointer("/candidates/0/content/parts")
+            .and_then(Value::as_array)
+            .map(|parts| parts.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"))
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| PipelineError::Provider("Gemini transcription returned no text".into()))?;
+        let parsed: AudioTranscriptPayload = serde_json::from_str(strip_json_fence(&text))
+            .map_err(|error| PipelineError::Provider(format!("transcription JSON could not be parsed: {error}")))?;
+        if parsed.segments.is_empty() || parsed.segments.len() > 5000 {
+            return Err(PipelineError::Provider("transcription returned an empty or oversized segment list".into()));
+        }
+        let mut previous_start = 0_u64;
+        for segment in &parsed.segments {
+            if segment.text.trim().is_empty()
+                || segment.start_ms > segment.end_ms
+                || segment.end_ms > 3_600_000
+                || segment.start_ms < previous_start
+            {
+                return Err(PipelineError::Provider("transcription contained invalid timestamps or empty segments".into()));
+            }
+            previous_start = segment.start_ms;
+        }
+        let duration_ms = parsed.segments.iter().map(|segment| segment.end_ms).max();
+        Ok(VideoAnalysis {
+            title: None,
+            description: None,
+            duration_ms,
+            transcript: parsed.segments,
+            language: parsed.language.unwrap_or_else(|| requested_language.to_owned()),
+        })
     }
 }
 
