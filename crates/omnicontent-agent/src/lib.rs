@@ -142,7 +142,21 @@ impl AppState {
         }).collect()
     }
 
-    pub async fn save_generated_assets(&self, id: Uuid, assets: Vec<ContentAsset>) -> Result<ContentJob, AgentError> {\n        let mut job = self.get_job(id).await?;\n        if job.status != JobStatus::GeneratingAssets { return Err(AgentError::InvalidTransition); }\n        job.assets = assets;\n        job.status = JobStatus::ReadyForReview;\n        job.updated_at_unix = unix_now();\n        let payload = serde_json::to_string(&job).map_err(|error| AgentError::Database(error.to_string()))?;\n        let result = sqlx::query("UPDATE content_jobs SET payload = ? WHERE id = ?")\n            .bind(payload).bind(id.to_string()).execute(&self.pool).await\n            .map_err(|error| AgentError::Database(error.to_string()))?;\n        if result.rows_affected() == 0 { return Err(AgentError::NotFound); }\n        Ok(job)\n    }\n\n    /// Enforce a forward-only lifecycle and persist every accepted transition.
+    pub async fn save_generated_assets(&self, id: Uuid, assets: Vec<ContentAsset>) -> Result<ContentJob, AgentError> {
+        let mut job = self.get_job(id).await?;
+        if job.status != JobStatus::GeneratingAssets { return Err(AgentError::InvalidTransition); }
+        job.assets = assets;
+        job.status = JobStatus::ReadyForReview;
+        job.updated_at_unix = unix_now();
+        let payload = serde_json::to_string(&job).map_err(|error| AgentError::Database(error.to_string()))?;
+        let result = sqlx::query("UPDATE content_jobs SET payload = ? WHERE id = ?")
+            .bind(payload).bind(id.to_string()).execute(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        if result.rows_affected() == 0 { return Err(AgentError::NotFound); }
+        Ok(job)
+    }
+
+    /// Enforce a forward-only lifecycle and persist every accepted transition.
     pub async fn transition(&self, id: Uuid, next: JobStatus) -> Result<ContentJob, AgentError> {
         let mut job = self.get_job(id).await?;
         let allowed = matches!(
@@ -208,7 +222,8 @@ fn api_error(error: AgentError) -> (StatusCode, Json<serde_json::Value>) {
         AgentError::InvalidTransition | AgentError::InvalidUrl(_) | AgentError::HttpsRequired =>
             StatusCode::BAD_REQUEST,
         AgentError::PrivateHost => StatusCode::FORBIDDEN,
-        AgentError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,\n        AgentError::Provider(_) => StatusCode::BAD_GATEWAY,
+        AgentError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        AgentError::Provider(_) => StatusCode::BAD_GATEWAY,
     };
     (status, Json(serde_json::json!({ "error": error.to_string() })))
 }
@@ -273,7 +288,8 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/api/v1/content/atomize", post(create_content_job))
         .route("/api/v1/content", get(list_content_jobs))
-        .route("/api/v1/content/:id", get(get_content_job))\n        .route("/api/v1/content/:id/generate", post(generate_content))
+        .route("/api/v1/content/:id", get(get_content_job))
+        .route("/api/v1/content/:id/generate", post(generate_content))
         .with_state(state)
 }
 
