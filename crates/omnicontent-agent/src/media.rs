@@ -68,8 +68,10 @@ impl MediaDownloader {
         let result = self.download_to_path(&mut url, &partial_path).await;
         match result {
             Ok((content_type, bytes)) => {
-                fs::rename(&partial_path, &final_path).await
-                    .map_err(|error| MediaDownloadError::Storage(error.to_string()))?;
+                if let Err(error) = fs::rename(&partial_path, &final_path).await {
+                    let _ = fs::remove_file(&partial_path).await;
+                    return Err(MediaDownloadError::Storage(error.to_string()));
+                }
                 Ok(DownloadedMedia { id, path: final_path, content_type, bytes })
             }
             Err(error) => {
