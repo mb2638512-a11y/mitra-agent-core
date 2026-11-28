@@ -67,6 +67,11 @@ struct AudioTranscriptPayload {
 }
 
 #[derive(Debug, Deserialize)]
+struct ClipSuggestionsPayload {
+    clips: Vec<ClipWindow>,
+}
+
+#[derive(Debug, Deserialize)]
 struct AssetsPayload {
     assets: Vec<AssetPayload>,
 }
@@ -288,6 +293,42 @@ impl GeminiClient {
                 .language
                 .unwrap_or_else(|| requested_language.to_owned()),
         })
+    }
+
+    /// Suggest short-form clip windows using transcript context only.
+    pub async fn suggest_clip_windows(
+        &self,
+        analysis: &VideoAnalysis,
+    ) -> Result<Vec<ClipWindow>, PipelineError> {
+        if analysis.transcript.is_empty() {
+            return Err(PipelineError::Provider("a transcript is required to suggest clips".into()));
+        }
+        let transcript = serde_json::to_string(&analysis.transcript)
+            .map_err(|error| PipelineError::Provider(error.to_string()))?;
+        let prompt = format!(
+            "Choose 3 to 8 compelling short-video moments from this timestamped transcript. Return ONLY JSON: {{\"clips\":[{{\"start_ms\":0,\"end_ms\":20000,\"title\":\"Short descriptive title\"}}]}}. Every clip must be 5 to 60 seconds, use the supplied transcript timestamps, stay within the source duration, be chronological and non-overlapping, and have a concise title under 100 characters. Prefer self-contained hooks, useful insights or complete thoughts. Do not invent content. Source duration ms: {:?}. Transcript: {}",
+            analysis.duration_ms, transcript
+        );
+        let raw = self.generate_json(&prompt).await?;
+        let parsed: ClipSuggestionsPayload = serde_json::from_str(&raw)
+            .map_err(|error| PipelineError::Provider(format!("clip suggestions JSON could not be parsed: {error}")))?;
+        if parsed.clips.is_empty() || parsed.clips.len() > 8 {
+            return Err(PipelineError::Provider("Gemini returned an invalid number of clip suggestions".into()));
+        }
+        let mut previous_end = 0_u64;
+        for clip in &parsed.clips {
+            let duration = clip.end_ms.saturating_sub(clip.start_ms);
+            if clip.start_ms < previous_end
+                || clip.end_ms > analysis.duration_ms.unwrap_or(3_600_000)
+                || !(5_000..=60_000).contains(&duration)
+                || clip.title.trim().is_empty()
+                || clip.title.chars().count() > 100
+            {
+                return Err(PipelineError::Provider("Gemini returned an invalid clip window".into()));
+            }
+            previous_end = clip.end_ms;
+        }
+        Ok(parsed.clips)
     }
 }
 
