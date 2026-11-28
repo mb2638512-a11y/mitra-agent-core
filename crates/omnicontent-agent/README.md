@@ -13,11 +13,17 @@ reusing any original source.
 - Typed job lifecycle with guarded and persisted state transitions.
 - Output types: transcript, summary, blog, short clips, LinkedIn post and X thread.
 - HTTPS source URL validation with local/private literal IP rejection.
-- Provider-independent AI, media-processing and publishing traits.\n- Gemini generateContent adapter using GEMINI_API_KEY from the environment.\n- POST generation endpoint that turns supplied transcripts/captions into reviewable content assets.
+- Provider-independent AI, media-processing and publishing traits.
+- Gemini generateContent adapter using GEMINI_API_KEY from the environment.
+- POST generation endpoint that turns supplied transcripts/captions into reviewable content assets.
 - Explicit per-job/per-output approval contract before publishing.
 - GitHub Actions workflow for formatting, Clippy and Cargo tests.
 
-## Gemini configuration\n\nSet `GEMINI_API_KEY` in the process environment. `GEMINI_MODEL` is optional and defaults to `gemini-2.5-flash`. The API key is sent in the `x-goog-api-key` header and is never stored in the job database.\n\n## Run
+## Gemini configuration
+
+Set `GEMINI_API_KEY` in the process environment. `GEMINI_MODEL` is optional and defaults to `gemini-2.5-flash`. The API key is sent in the `x-goog-api-key` header and is never stored in the job database.
+
+## Run
 
 From this directory, run cargo test and cargo run.
 
@@ -35,6 +41,7 @@ overridden with MITRA_CONTENT_DATABASE_URL.
 - POST /api/v1/content/atomize
 - GET /api/v1/content
 - GET /api/v1/content/{id}
+- POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
 
 Example request:
 {
@@ -45,9 +52,6 @@ Example request:
 
 ## Not yet implemented
 
-This is not yet a complete video-generation product. Actual media fetching,
-DNS-pinned SSRF-safe downloads, transcription, Gemini calls, FFmpeg clipping,
-asset storage/editor, translations and OAuth publishing still require concrete
-adapters. Publishing must remain approval-gated, use scoped OAuth credentials,
+This is not yet a complete video-generation product. Actual media fetching, DNS-pinned SSRF-safe downloads, automatic speech transcription, FFmpeg rendering, asset storage/editor, translations and OAuth publishing still require concrete adapters. The Gemini adapter currently generates from text context supplied by the caller; it does not fetch video files or render clips. Publishing must remain approval-gated, use scoped OAuth credentials,
 provider idempotency and audit receipts. Do not expose this local service to
 the public internet without MITRA authentication, authorization and rate limits.
