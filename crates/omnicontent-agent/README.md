@@ -48,6 +48,7 @@ overridden with MITRA_CONTENT_DATABASE_URL. Media storage defaults to `data/medi
 - POST /api/v1/content/{id}/download (downloads the configured source URL into the private media directory; no path is exposed in the response)
 - POST /api/v1/content/{id}/transcribe (extracts speech audio with FFmpeg and returns Gemini timestamped transcript JSON; requires the job to be downloaded)
 - POST /api/v1/content/{id}/clips (accepts the `transcript` array returned by transcription, asks Gemini to select highlights, renders MP4 clips with FFmpeg and stores them privately; requires the job to be downloaded)
+- POST /api/v1/content/{id}/process (one-call workflow: download → speech transcription → best-effort clip rendering → AI content generation; returns the transcript, rendered clip IDs and review-ready assets)
 - POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
 
 Example job-creation request:
@@ -69,6 +70,6 @@ A successful generation returns the job with generated assets and status `ready_
 
 ## Not yet implemented
 
-This is not yet a complete video-generation product. A user-facing asset editor, translations and OAuth publishing still require concrete adapters. Media acquisition, bounded FFmpeg speech-audio extraction, Gemini timestamped transcription, transcript-grounded clip selection and actual FFmpeg MP4 rendering are implemented. The user currently calls download, transcribe, clips and content generation as separate endpoints; one-click orchestration is not yet implemented. Publishing must remain approval-gated, use scoped OAuth credentials,
+This is not yet a complete video-generation product. A user-facing asset editor, translations and OAuth publishing still require concrete adapters. Media acquisition, bounded FFmpeg speech-audio extraction, Gemini timestamped transcription, transcript-grounded clip selection and actual FFmpeg MP4 rendering are implemented. The one-call `/process` endpoint orchestrates the core pipeline. Clip rendering is best-effort: if clip selection/rendering fails, the transcript and reviewable text assets can still be returned with a `clip_warning`. Publishing remains manual and approval-gated. Publishing must remain approval-gated, use scoped OAuth credentials,
 provider idempotency and audit receipts. Do not expose this local service to
 the public internet without MITRA authentication, authorization and rate limits.
