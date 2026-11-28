@@ -22,7 +22,7 @@ async fn main() {
         }
     }
 
-    let state = match AppState::open(&database_url).await {
+    let media_root = std::env::var("MITRA_CONTENT_MEDIA_DIR")\n        .unwrap_or_else(|_| "data/media".to_owned());\n\n    let state = match AppState::open_with_media_root(&database_url, media_root).await {
         Ok(state) => state,
         Err(error) => {
             tracing::error!(%error, "could not initialize content database");
