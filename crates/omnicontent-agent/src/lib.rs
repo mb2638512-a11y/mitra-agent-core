@@ -1,5 +1,6 @@
 //! Rust-native OmniContent capability for MITRA.
 pub mod pipeline;
+pub mod gemini;
 
 use axum::{extract::{Path, State}, http::StatusCode, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
