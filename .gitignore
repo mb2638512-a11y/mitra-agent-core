@@ -15,6 +15,7 @@ instance-data/
 Thumbs.db
 dist/
 build/
+/target/
 *.egg-info/
 approval.key
 *.approval.key
