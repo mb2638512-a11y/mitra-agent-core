@@ -1,41 +1,19 @@
 //! Rust-native OmniContent capability for MITRA.
-//!
-//! This crate defines the safe job boundary and HTTP API. Media downloading,
-//! AI generation, FFmpeg processing, OAuth publishing and durable storage are
-//! separate adapters and must be installed/configured explicitly.
-
 pub mod pipeline;
 
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-    routing::{get, post},
-    Json, Router,
-};
+use axum::{extract::{Path, State}, http::StatusCode, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    net::{IpAddr, Ipv6Addr},
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use sqlx::{sqlite::{SqliteConnectOptions, SqlitePoolOptions}, SqlitePool};
+use std::{net::{IpAddr, Ipv6Addr}, str::FromStr, time::{SystemTime, UNIX_EPOCH}};
 use thiserror::Error;
-use tokio::sync::RwLock;
 use url::Url;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
-    Queued,
-    Downloading,
-    Analyzing,
-    GeneratingAssets,
-    ProcessingClips,
-    ReadyForReview,
-    Publishing,
-    Completed,
-    Failed,
+    Queued, Downloading, Analyzing, GeneratingAssets, ProcessingClips,
+    ReadyForReview, Publishing, Completed, Failed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,26 +26,13 @@ pub struct AtomizeRequest {
 }
 
 fn default_outputs() -> Vec<OutputKind> {
-    vec![
-        OutputKind::Transcript,
-        OutputKind::Summary,
-        OutputKind::Blog,
-        OutputKind::ShortClips,
-        OutputKind::LinkedInPost,
-        OutputKind::XThread,
-    ]
+    vec![OutputKind::Transcript, OutputKind::Summary, OutputKind::Blog,
+        OutputKind::ShortClips, OutputKind::LinkedInPost, OutputKind::XThread]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
-pub enum OutputKind {
-    Transcript,
-    Summary,
-    Blog,
-    ShortClips,
-    LinkedInPost,
-    XThread,
-}
+pub enum OutputKind { Transcript, Summary, Blog, ShortClips, LinkedInPost, XThread }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContentAsset {
@@ -102,20 +67,39 @@ pub enum AgentError {
     NotFound,
     #[error("invalid job state transition")]
     InvalidTransition,
+    #[error("database error: {0}")]
+    Database(String),
 }
 
-#[derive(Clone, Default)]
-pub struct AppState {
-    jobs: Arc<RwLock<HashMap<Uuid, ContentJob>>>,
-}
+#[derive(Clone)]
+pub struct AppState { pool: SqlitePool }
 
 impl AppState {
+    /// Open a SQLite database. Use sqlite::memory: for isolated tests.
+    pub async fn open(database_url: &str) -> Result<Self, AgentError> {
+        let options = SqliteConnectOptions::from_str(database_url)
+            .map_err(|error| AgentError::Database(error.to_string()))?
+            .create_if_missing(true);
+        let max_connections = if database_url.contains(":memory:") { 1 } else { 5 };
+        let pool = SqlitePoolOptions::new().max_connections(max_connections)
+            .connect_with(options).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS content_jobs (
+                id TEXT PRIMARY KEY NOT NULL,
+                created_at_unix INTEGER NOT NULL,
+                payload TEXT NOT NULL
+            )"
+        ).execute(&pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        Ok(Self { pool })
+    }
+
     pub async fn create_job(&self, request: AtomizeRequest) -> Result<ContentJob, AgentError> {
         validate_source_url(&request.source_url)?;
         if request.outputs.is_empty() {
             return Err(AgentError::InvalidUrl("at least one output type is required".into()));
         }
-
         let now = unix_now();
         let job = ContentJob {
             id: Uuid::new_v4(),
@@ -128,141 +112,122 @@ impl AppState {
             created_at_unix: now,
             updated_at_unix: now,
         };
-        self.jobs.write().await.insert(job.id, job.clone());
+        let payload = serde_json::to_string(&job)
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        sqlx::query("INSERT INTO content_jobs (id, created_at_unix, payload) VALUES (?, ?, ?)")
+            .bind(job.id.to_string()).bind(job.created_at_unix as i64).bind(payload)
+            .execute(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
         Ok(job)
     }
 
     pub async fn get_job(&self, id: Uuid) -> Result<ContentJob, AgentError> {
-        self.jobs.read().await.get(&id).cloned().ok_or(AgentError::NotFound)
+        let row: Option<(String,)> = sqlx::query_as("SELECT payload FROM content_jobs WHERE id = ?")
+            .bind(id.to_string()).fetch_optional(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        let (payload,) = row.ok_or(AgentError::NotFound)?;
+        serde_json::from_str(&payload).map_err(|error| AgentError::Database(error.to_string()))
     }
 
-    pub async fn list_jobs(&self) -> Vec<ContentJob> {
-        let mut jobs: Vec<_> = self.jobs.read().await.values().cloned().collect();
-        jobs.sort_by_key(|job| std::cmp::Reverse(job.created_at_unix));
-        jobs
+    pub async fn list_jobs(&self) -> Result<Vec<ContentJob>, AgentError> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT payload FROM content_jobs ORDER BY created_at_unix DESC"
+        ).fetch_all(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        rows.into_iter().map(|(payload,)| {
+            serde_json::from_str(&payload).map_err(|error| AgentError::Database(error.to_string()))
+        }).collect()
     }
 
-    /// Enforce an explicit, forward-only pipeline. A worker must call this
-    /// method rather than mutating status fields directly.
+    /// Enforce a forward-only lifecycle and persist every accepted transition.
     pub async fn transition(&self, id: Uuid, next: JobStatus) -> Result<ContentJob, AgentError> {
-        let mut jobs = self.jobs.write().await;
-        let job = jobs.get_mut(&id).ok_or(AgentError::NotFound)?;
+        let mut job = self.get_job(id).await?;
         let allowed = matches!(
             (&job.status, &next),
             (JobStatus::Queued, JobStatus::Downloading)
-                | (JobStatus::Downloading, JobStatus::Analyzing)
-                | (JobStatus::Analyzing, JobStatus::GeneratingAssets)
-                | (JobStatus::GeneratingAssets, JobStatus::ProcessingClips)
-                | (JobStatus::ProcessingClips, JobStatus::ReadyForReview)
-                | (JobStatus::ReadyForReview, JobStatus::Publishing)
-                | (JobStatus::ReadyForReview, JobStatus::Completed)
-                | (JobStatus::Publishing, JobStatus::Completed)
-                | (_, JobStatus::Failed)
+            | (JobStatus::Downloading, JobStatus::Analyzing)
+            | (JobStatus::Analyzing, JobStatus::GeneratingAssets)
+            | (JobStatus::GeneratingAssets, JobStatus::ProcessingClips)
+            | (JobStatus::ProcessingClips, JobStatus::ReadyForReview)
+            | (JobStatus::ReadyForReview, JobStatus::Publishing)
+            | (JobStatus::ReadyForReview, JobStatus::Completed)
+            | (JobStatus::Publishing, JobStatus::Completed)
+            | (_, JobStatus::Failed)
         );
-        if !allowed {
-            return Err(AgentError::InvalidTransition);
-        }
+        if !allowed { return Err(AgentError::InvalidTransition); }
         job.status = next;
         job.updated_at_unix = unix_now();
-        Ok(job.clone())
+        let payload = serde_json::to_string(&job)
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        let result = sqlx::query("UPDATE content_jobs SET payload = ? WHERE id = ?")
+            .bind(payload).bind(id.to_string()).execute(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        if result.rows_affected() == 0 { return Err(AgentError::NotFound); }
+        Ok(job)
     }
 }
 
 pub fn validate_source_url(raw: &str) -> Result<Url, AgentError> {
-    let url = Url::parse(raw).map_err(|e| AgentError::InvalidUrl(e.to_string()))?;
-    if url.scheme() != "https" {
-        return Err(AgentError::HttpsRequired);
-    }
+    let url = Url::parse(raw).map_err(|error| AgentError::InvalidUrl(error.to_string()))?;
+    if url.scheme() != "https" { return Err(AgentError::HttpsRequired); }
     let host = url.host_str().ok_or_else(|| AgentError::InvalidUrl("missing host".into()))?;
     let normalized = host.trim_end_matches('.').to_ascii_lowercase();
-    if normalized == "localhost"
-        || normalized.ends_with(".localhost")
-        || normalized.ends_with(".local")
-        || normalized == "metadata.google.internal"
-    {
+    if normalized == "localhost" || normalized.ends_with(".localhost")
+        || normalized.ends_with(".local") || normalized == "metadata.google.internal" {
         return Err(AgentError::PrivateHost);
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_non_public_ip(ip) {
-            return Err(AgentError::PrivateHost);
-        }
+        if is_non_public_ip(ip) { return Err(AgentError::PrivateHost); }
     }
     Ok(url)
 }
 
 fn is_non_public_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(ip) => {
-            ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_broadcast()
-                || ip.is_unspecified()
-                || ip.octets()[0] == 0
-                || ip.octets()[0] >= 224
-        }
-        IpAddr::V6(ip) => {
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || is_ipv6_unique_local(ip)
-                || is_ipv6_link_local(ip)
-                || ip.to_ipv4_mapped().is_some_and(|v4| is_non_public_ip(IpAddr::V4(v4)))
-        }
+        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local()
+            || ip.is_broadcast() || ip.is_unspecified() || ip.octets()[0] == 0
+            || ip.octets()[0] >= 224,
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unspecified()
+            || (ip.segments()[0] & 0xfe00) == 0xfc00
+            || (ip.segments()[0] & 0xffc0) == 0xfe80
+            || ip.to_ipv4_mapped().is_some_and(|v4| is_non_public_ip(IpAddr::V4(v4))),
     }
 }
 
-fn is_ipv6_unique_local(ip: Ipv6Addr) -> bool {
-    (ip.segments()[0] & 0xfe00) == 0xfc00
-}
-
-fn is_ipv6_link_local(ip: Ipv6Addr) -> bool {
-    (ip.segments()[0] & 0xffc0) == 0xfe80
-}
-
 fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 fn api_error(error: AgentError) -> (StatusCode, Json<serde_json::Value>) {
     let status = match &error {
         AgentError::NotFound => StatusCode::NOT_FOUND,
-        AgentError::InvalidTransition | AgentError::InvalidUrl(_) | AgentError::HttpsRequired => {
-            StatusCode::BAD_REQUEST
-        }
+        AgentError::InvalidTransition | AgentError::InvalidUrl(_) | AgentError::HttpsRequired =>
+            StatusCode::BAD_REQUEST,
         AgentError::PrivateHost => StatusCode::FORBIDDEN,
+        AgentError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(serde_json::json!({ "error": error.to_string() })))
 }
 
 async fn health() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "service": "mitra-omnicontent-agent",
-        "runtime": "rust",
-        "status": "ok"
-    }))
+    Json(serde_json::json!({"service":"mitra-omnicontent-agent","runtime":"rust","status":"ok"}))
 }
 
 async fn create_content_job(
-    State(state): State<AppState>,
-    Json(request): Json<AtomizeRequest>,
+    State(state): State<AppState>, Json(request): Json<AtomizeRequest>,
 ) -> Result<(StatusCode, Json<ContentJob>), (StatusCode, Json<serde_json::Value>)> {
-    state
-        .create_job(request)
-        .await
-        .map(|job| (StatusCode::ACCEPTED, Json(job)))
-        .map_err(api_error)
+    state.create_job(request).await
+        .map(|job| (StatusCode::ACCEPTED, Json(job))).map_err(api_error)
 }
 
-async fn list_content_jobs(State(state): State<AppState>) -> Json<Vec<ContentJob>> {
-    Json(state.list_jobs().await)
+async fn list_content_jobs(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ContentJob>>, (StatusCode, Json<serde_json::Value>)> {
+    state.list_jobs().await.map(Json).map_err(api_error)
 }
 
 async fn get_content_job(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
+    State(state): State<AppState>, Path(id): Path<Uuid>,
 ) -> Result<Json<ContentJob>, (StatusCode, Json<serde_json::Value>)> {
     state.get_job(id).await.map(Json).map_err(api_error)
 }
@@ -280,6 +245,10 @@ pub fn router(state: AppState) -> Router {
 mod tests {
     use super::*;
 
+    async fn test_state() -> AppState {
+        AppState::open("sqlite::memory:").await.unwrap()
+    }
+
     #[test]
     fn rejects_http_and_loopback_sources() {
         assert!(matches!(validate_source_url("http://example.com/v.mp4"), Err(AgentError::HttpsRequired)));
@@ -293,26 +262,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn creates_and_lists_jobs() {
-        let state = AppState::default();
+    async fn creates_and_lists_persistent_jobs() {
+        let state = test_state().await;
         let job = state.create_job(AtomizeRequest {
             source_url: "https://example.com/video.mp4".into(),
-            outputs: default_outputs(),
-            language: Some("en".into()),
+            outputs: default_outputs(), language: Some("en".into()),
         }).await.unwrap();
         assert_eq!(job.status, JobStatus::Queued);
-        assert_eq!(state.list_jobs().await.len(), 1);
+        assert_eq!(state.list_jobs().await.unwrap().len(), 1);
         assert_eq!(state.get_job(job.id).await.unwrap().id, job.id);
     }
 
     #[tokio::test]
     async fn rejects_skipped_pipeline_states() {
-        let state = AppState::default();
+        let state = test_state().await;
         let job = state.create_job(AtomizeRequest {
             source_url: "https://example.com/video.mp4".into(),
-            outputs: default_outputs(),
-            language: None,
+            outputs: default_outputs(), language: None,
         }).await.unwrap();
-        assert!(matches!(state.transition(job.id, JobStatus::Completed).await, Err(AgentError::InvalidTransition)));
+        assert!(matches!(state.transition(job.id, JobStatus::Completed).await,
+            Err(AgentError::InvalidTransition)));
+    }
+
+    #[tokio::test]
+    async fn persists_valid_state_transitions() {
+        let state = test_state().await;
+        let job = state.create_job(AtomizeRequest {
+            source_url: "https://example.com/video.mp4".into(),
+            outputs: default_outputs(), language: None,
+        }).await.unwrap();
+        let updated = state.transition(job.id, JobStatus::Downloading).await.unwrap();
+        assert_eq!(updated.status, JobStatus::Downloading);
+        assert_eq!(state.get_job(job.id).await.unwrap().status, JobStatus::Downloading);
     }
 }
