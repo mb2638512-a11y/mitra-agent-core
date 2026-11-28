@@ -676,6 +676,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/content/:id/transcribe",
             post(transcribe_content_source),
         )
+        .route("/api/v1/content/:id/clips", post(render_content_clips))
         .with_state(state)
 }
 
