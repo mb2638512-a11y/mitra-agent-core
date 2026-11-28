@@ -300,6 +300,78 @@ impl AppState {
         result
     }
 
+    pub async fn render_source_clips(
+        &self,
+        id: Uuid,
+        transcript: Vec<crate::pipeline::TranscriptSegment>,
+    ) -> Result<Vec<RenderedClipRecord>, AgentError> {
+        let job = self.get_job(id).await?;
+        if job.status != JobStatus::Downloading || transcript.is_empty() || transcript.len() > 5000 {
+            return Err(AgentError::InvalidTransition);
+        }
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT storage_path FROM content_media WHERE job_id = ? AND content_type LIKE 'video/%' ORDER BY created_at_unix ASC LIMIT 1"
+        ).bind(id.to_string()).fetch_optional(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        let (stored_path,) = row.ok_or(AgentError::NotFound)?;
+        let duration_ms = transcript.iter().map(|segment| segment.end_ms).max();
+        let analysis = crate::pipeline::VideoAnalysis {
+            title: None,
+            description: None,
+            duration_ms,
+            transcript,
+            language: job.language.clone(),
+        };
+        let generator = crate::gemini::GeminiClient::from_env()
+            .map_err(|error| AgentError::Provider(error.to_string()))?;
+        let windows = generator.suggest_clip_windows(&analysis).await
+            .map_err(|error| AgentError::Provider(error.to_string()))?;
+        let ffmpeg = std::env::var("MITRA_FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".to_owned());
+        let processor = crate::media_processing::FfmpegProcessor::new(self.media_root.clone(), ffmpeg);
+        let source_path = PathBuf::from(stored_path);
+        let rendered = processor.render_clips(&source_path, &windows).await
+            .map_err(|error| AgentError::Media(error.to_string()))?;
+
+        let mut transaction = self.pool.begin().await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        let mut records = Vec::with_capacity(rendered.len());
+        for clip in &rendered {
+            let record = RenderedClipRecord {
+                id: clip.id,
+                job_id: id,
+                title: clip.title.clone(),
+                start_ms: clip.start_ms,
+                end_ms: clip.end_ms,
+                bytes: clip.bytes,
+            };
+            let result = sqlx::query(
+                "INSERT INTO content_media (id, job_id, storage_path, content_type, bytes, created_at_unix) VALUES (?, ?, ?, ?, ?, ?)"
+            )
+            .bind(record.id.to_string())
+            .bind(id.to_string())
+            .bind(clip.path.to_string_lossy().to_string())
+            .bind("video/mp4")
+            .bind(record.bytes as i64)
+            .bind(unix_now() as i64)
+            .execute(&mut *transaction).await;
+            if let Err(error) = result {
+                let _ = transaction.rollback().await;
+                for item in &rendered {
+                    let _ = tokio::fs::remove_file(&item.path).await;
+                }
+                return Err(AgentError::Database(error.to_string()));
+            }
+            records.push(record);
+        }
+        if let Err(error) = transaction.commit().await {
+            for item in &rendered {
+                let _ = tokio::fs::remove_file(&item.path).await;
+            }
+            return Err(AgentError::Database(error.to_string()));
+        }
+        Ok(records)
+    }
+
     pub async fn get_media_path(&self, id: Uuid) -> Result<PathBuf, AgentError> {
         let row: Option<(String,)> =
             sqlx::query_as("SELECT storage_path FROM content_media WHERE id = ?")
@@ -511,11 +583,20 @@ async fn generate_content(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaRecord {
+pub struct RenderClipsRequest {\n    pub transcript: Vec<crate::pipeline::TranscriptSegment>,\n}\n\n#[derive(Debug, Clone, Serialize, Deserialize)]\npub struct RenderedClipRecord {\n    pub id: Uuid,\n    pub job_id: Uuid,\n    pub title: String,\n    pub start_ms: u64,\n    pub end_ms: u64,\n    pub bytes: u64,\n}\n\n#[derive(Debug, Clone, Serialize, Deserialize)]\npub struct MediaRecord {
     pub id: Uuid,
     pub job_id: Uuid,
     pub content_type: String,
     pub bytes: u64,
+}
+
+async fn render_content_clips(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<RenderClipsRequest>,
+) -> Result<(StatusCode, Json<Vec<RenderedClipRecord>>), (StatusCode, Json<serde_json::Value>)> {
+    state.render_source_clips(id, request.transcript).await
+        .map(|clips| (StatusCode::CREATED, Json(clips))).map_err(api_error)
 }
 
 async fn transcribe_content_source(
