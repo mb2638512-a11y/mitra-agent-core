@@ -148,6 +148,7 @@ impl AppState {
         let allowed = matches!(
             (&job.status, &next),
             (JobStatus::Queued, JobStatus::Downloading)
+            | (JobStatus::Queued, JobStatus::Analyzing)
             | (JobStatus::Downloading, JobStatus::Analyzing)
             | (JobStatus::Analyzing, JobStatus::GeneratingAssets)
             | (JobStatus::GeneratingAssets, JobStatus::ProcessingClips)
