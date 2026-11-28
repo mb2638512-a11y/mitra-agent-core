@@ -87,7 +87,7 @@ impl GeminiClient {
             return Err(PipelineError::Provider("GEMINI_MODEL contains unsupported characters".into()));
         }
         let http = Client::builder()
-            .timeout(Duration::from_secs(90))
+            .timeout(Duration::from_secs(240))
             .build()
             .map_err(|error| PipelineError::Provider(error.to_string()))?;
         Ok(Self { http, api_key, model })
@@ -137,8 +137,8 @@ impl GeminiClient {
     ) -> Result<VideoAnalysis, PipelineError> {
         let metadata = tokio::fs::metadata(audio_path).await
             .map_err(|error| PipelineError::Provider(format!("audio file unavailable: {error}")))?;
-        if metadata.len() == 0 || metadata.len() > 18 * 1024 * 1024 {
-            return Err(PipelineError::Provider("audio file must be between 1 byte and 18 MiB".into()));
+        if metadata.len() == 0 || metadata.len() > 14 * 1024 * 1024 {
+            return Err(PipelineError::Provider("audio file must be between 1 byte and 14 MiB".into()));
         }
         let audio = tokio::fs::read(audio_path).await
             .map_err(|error| PipelineError::Provider(format!("audio read failed: {error}")))?;
