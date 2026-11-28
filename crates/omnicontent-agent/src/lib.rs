@@ -163,7 +163,7 @@ impl AppState {
 
     pub async fn download_source(&self, id: Uuid) -> Result<MediaRecord, AgentError> {
         let job = self.get_job(id).await?;
-        if job.status != JobStatus::Queued && job.status != JobStatus::Downloading {
+        if job.status != JobStatus::Queued {
             return Err(AgentError::InvalidTransition);
         }
         self.transition(id, JobStatus::Downloading).await?;
@@ -319,7 +319,7 @@ async fn generate_content(
     }
     let result = async {
         let job = state.get_job(id).await?;
-        if job.status != JobStatus::Queued {
+        if job.status != JobStatus::Queued && job.status != JobStatus::Downloading {
             return Err(AgentError::InvalidTransition);
         }
         let generator = crate::gemini::GeminiClient::from_env()
