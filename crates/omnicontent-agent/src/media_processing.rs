@@ -71,7 +71,7 @@ impl FfmpegProcessor {
 
         let result = timeout(Duration::from_secs(240), command.output()).await;
         let output_result = match result {
-            Err(_) => return Err(FfmpegError::Timeout),
+            Err(_) => {\n                let _ = fs::remove_file(&output).await;\n                return Err(FfmpegError::Timeout);\n            },
             Ok(Err(error)) => return Err(FfmpegError::Spawn(error.to_string())),
             Ok(Ok(result)) => result,
         };
