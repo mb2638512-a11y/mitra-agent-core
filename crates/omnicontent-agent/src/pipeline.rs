@@ -132,9 +132,29 @@ mod tests {
             approved: true,
         };
 
+        let mut ready_job = job.clone();
+        ready_job.status = JobStatus::ReadyForReview;
         assert!(matches!(
-            ensure_publish_approval(&job, None, &asset),
-            Err(PipelineError::ContentNotReady)
+            ensure_publish_approval(&ready_job, None, &asset),
+            Err(PipelineError::ApprovalRequired)
+        ));
+
+        let approval = PublishApproval {
+            job_id: ready_job.id,
+            approved_asset_kinds: vec![OutputKind::Blog],
+            approved: true,
+            approved_by: "user-123".into(),
+            approved_at_unix: 1,
+        };
+        assert!(ensure_publish_approval(&ready_job, Some(&approval), &asset).is_ok());
+
+        let wrong_job_approval = PublishApproval {
+            job_id: Uuid::new_v4(),
+            ..approval
+        };
+        assert!(matches!(
+            ensure_publish_approval(&ready_job, Some(&wrong_job_approval), &asset),
+            Err(PipelineError::ApprovalRequired)
         ));
     }
 }
