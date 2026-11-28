@@ -13,11 +13,11 @@ reusing any original source.
 - Typed job lifecycle with guarded and persisted state transitions.
 - Output types: transcript, summary, blog, short clips, LinkedIn post and X thread.
 - HTTPS source URL validation with local/private literal IP rejection.
-- Provider-independent AI, media-processing and publishing traits.
+- Provider-independent AI, media-processing and publishing traits.\n- Gemini generateContent adapter using GEMINI_API_KEY from the environment.\n- POST generation endpoint that turns supplied transcripts/captions into reviewable content assets.
 - Explicit per-job/per-output approval contract before publishing.
 - GitHub Actions workflow for formatting, Clippy and Cargo tests.
 
-## Run
+## Gemini configuration\n\nSet `GEMINI_API_KEY` in the process environment. `GEMINI_MODEL` is optional and defaults to `gemini-2.5-flash`. The API key is sent in the `x-goog-api-key` header and is never stored in the job database.\n\n## Run
 
 From this directory, run cargo test and cargo run.
 
