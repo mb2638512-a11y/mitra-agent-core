@@ -306,7 +306,8 @@ impl AppState {
         transcript: Vec<crate::pipeline::TranscriptSegment>,
     ) -> Result<Vec<RenderedClipRecord>, AgentError> {
         let job = self.get_job(id).await?;
-        if job.status != JobStatus::Downloading || transcript.is_empty() || transcript.len() > 5000 {
+        if job.status != JobStatus::Downloading || transcript.is_empty() || transcript.len() > 5000
+        {
             return Err(AgentError::InvalidTransition);
         }
         let row: Option<(String,)> = sqlx::query_as(
@@ -324,15 +325,23 @@ impl AppState {
         };
         let generator = crate::gemini::GeminiClient::from_env()
             .map_err(|error| AgentError::Provider(error.to_string()))?;
-        let windows = generator.suggest_clip_windows(&analysis).await
+        let windows = generator
+            .suggest_clip_windows(&analysis)
+            .await
             .map_err(|error| AgentError::Provider(error.to_string()))?;
         let ffmpeg = std::env::var("MITRA_FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".to_owned());
-        let processor = crate::media_processing::FfmpegProcessor::new(self.media_root.clone(), ffmpeg);
+        let processor =
+            crate::media_processing::FfmpegProcessor::new(self.media_root.clone(), ffmpeg);
         let source_path = PathBuf::from(stored_path);
-        let rendered = processor.render_clips(&source_path, &windows).await
+        let rendered = processor
+            .render_clips(&source_path, &windows)
+            .await
             .map_err(|error| AgentError::Media(error.to_string()))?;
 
-        let mut transaction = self.pool.begin().await
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
             .map_err(|error| AgentError::Database(error.to_string()))?;
         let mut records = Vec::with_capacity(rendered.len());
         for clip in &rendered {
@@ -610,8 +619,11 @@ async fn render_content_clips(
     Path(id): Path<Uuid>,
     Json(request): Json<RenderClipsRequest>,
 ) -> Result<(StatusCode, Json<Vec<RenderedClipRecord>>), (StatusCode, Json<serde_json::Value>)> {
-    state.render_source_clips(id, request.transcript).await
-        .map(|clips| (StatusCode::CREATED, Json(clips))).map_err(api_error)
+    state
+        .render_source_clips(id, request.transcript)
+        .await
+        .map(|clips| (StatusCode::CREATED, Json(clips)))
+        .map_err(api_error)
 }
 
 async fn transcribe_content_source(
