@@ -118,7 +118,7 @@ mod tests {
 
     #[tokio::test]
     async fn publishing_requires_matching_explicit_approval() {
-        let state = AppState::default();
+        let state = AppState::open("sqlite::memory:").await.unwrap();
         let job = state.create_job(AtomizeRequest {
             source_url: "https://example.com/source.mp4".into(),
             outputs: vec![OutputKind::Blog],
