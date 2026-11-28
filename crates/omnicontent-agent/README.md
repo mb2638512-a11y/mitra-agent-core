@@ -34,7 +34,7 @@ $env:MITRA_CONTENT_DATABASE_URL = "sqlite://data/omnicontent.db"
 cargo run
 
 The service listens on 127.0.0.1:8788 by default. Database URL can be
-overridden with MITRA_CONTENT_DATABASE_URL. Media storage defaults to `data/media`\nand can be changed with `MITRA_CONTENT_MEDIA_DIR`.
+overridden with MITRA_CONTENT_DATABASE_URL. Media storage defaults to `data/media` and can be changed with `MITRA_CONTENT_MEDIA_DIR`.
 
 ## API
 
