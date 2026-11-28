@@ -2,11 +2,10 @@
 //! it does not download or decode media by itself.
 
 use crate::{pipeline::{ContentGenerator, GeneratedContent, PipelineError, TranscriptSegment, VideoAnalysis}, ContentAsset, ContentJob, OutputKind};
-use reqwest::{header::HeaderMap, Client, StatusCode};
+use reqwest::{header::HeaderMap, Client};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{env, time::Duration};
-use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct GeminiClient {
@@ -221,7 +220,7 @@ mod tests {
 
     #[test]
     fn removes_json_markdown_fences() {
-        assert_eq!(strip_json_fence("```json\n{\\\"ok\\\":true}\n```"), "{\\\"ok\\\":true}");
+        assert_eq!(strip_json_fence("```json\n{\"ok\":true}\n```"), "{\"ok\":true}");
     }
 
     #[test]
