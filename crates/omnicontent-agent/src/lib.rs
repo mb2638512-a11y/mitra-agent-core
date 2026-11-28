@@ -4,6 +4,8 @@
 //! AI generation, FFmpeg processing, OAuth publishing and durable storage are
 //! separate adapters and must be installed/configured explicitly.
 
+pub mod pipeline;
+
 use axum::{
     extract::{Path, State},
     http::StatusCode,
