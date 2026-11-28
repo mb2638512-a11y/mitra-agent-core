@@ -206,7 +206,7 @@ fn is_public_ip(ip: IpAddr) -> bool {
             let global_unicast = (segments[0] & 0xe000) == 0x2000;
             global_unicast
                 && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
-                && ip.to_ipv4_mapped().is_none_or(|mapped| is_public_ip(IpAddr::V4(mapped)))
+                && ip.to_ipv4_mapped().map_or(true, |mapped| is_public_ip(IpAddr::V4(mapped)))
         }
     }
 }
