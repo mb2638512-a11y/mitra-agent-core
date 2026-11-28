@@ -14,6 +14,8 @@ reusing any original source.
 - Output types: transcript, summary, blog, short clips, LinkedIn post and X thread.
 - HTTPS source URL validation with local/private literal IP rejection.
 - Rust media downloader with DNS resolution and address pinning, private/reserved IP rejection, redirect revalidation, proxy bypass disabled, content-type checks, 512 MiB streaming cap, and generated storage filenames.
+- FFmpeg speech-audio extraction through a fixed argv subprocess (no shell), one-hour duration cap, private-storage path checks and 14 MiB audio cap.
+- Gemini inline-audio transcription with timestamp validation and language preservation.
 - Provider-independent AI, media-processing and publishing traits.
 - Gemini generateContent adapter using GEMINI_API_KEY from the environment.
 - POST generation endpoint that turns supplied transcripts/captions into reviewable content assets.
@@ -22,7 +24,7 @@ reusing any original source.
 
 ## Gemini configuration
 
-Set `GEMINI_API_KEY` in the process environment. `GEMINI_MODEL` is optional and defaults to `gemini-2.5-flash`. The API key is sent in the `x-goog-api-key` header and is never stored in the job database.
+Set `GEMINI_API_KEY` in the process environment. Install FFmpeg and optionally set `MITRA_FFMPEG_PATH` to its executable path. `GEMINI_MODEL` is optional and defaults to `gemini-2.5-flash`. The API key is sent in the `x-goog-api-key` header and is never stored in the job database.
 
 ## Run
 
@@ -43,6 +45,7 @@ overridden with MITRA_CONTENT_DATABASE_URL. Media storage defaults to `data/medi
 - GET /api/v1/content
 - GET /api/v1/content/{id}
 - POST /api/v1/content/{id}/download (downloads the configured source URL into the private media directory; no path is exposed in the response)
+- POST /api/v1/content/{id}/transcribe (extracts speech audio with FFmpeg and returns Gemini timestamped transcript JSON; requires the job to be downloaded)
 - POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
 
 Example job-creation request:
@@ -62,6 +65,6 @@ A successful generation returns the job with generated assets and status `ready_
 
 ## Not yet implemented
 
-This is not yet a complete video-generation product. Automatic speech transcription, FFmpeg rendering, a user-facing asset editor, translations and OAuth publishing still require concrete adapters. Media acquisition now exists as an explicit download endpoint with DNS pinning, redirect revalidation, private/reserved address blocking, proxy bypass disabled and a 512 MiB streaming cap. The Gemini adapter currently generates from text context supplied by the caller; it does not fetch video files or render clips. Publishing must remain approval-gated, use scoped OAuth credentials,
+This is not yet a complete video-generation product. Automatic short-clip rendering, a user-facing asset editor, translations and OAuth publishing still require concrete adapters. Media acquisition, bounded FFmpeg speech-audio extraction and Gemini audio transcription are implemented. The generation endpoint still expects the returned transcript/captions to be supplied as `source_context`; transcription is not yet automatically chained into generation. Publishing must remain approval-gated, use scoped OAuth credentials,
 provider idempotency and audit receipts. Do not expose this local service to
 the public internet without MITRA authentication, authorization and rate limits.
