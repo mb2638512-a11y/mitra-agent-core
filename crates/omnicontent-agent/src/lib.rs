@@ -193,6 +193,7 @@ impl AppState {
         .execute(&self.pool).await;
         if let Err(error) = result {
             let _ = tokio::fs::remove_file(downloaded.path).await;
+            let _ = self.transition(id, JobStatus::Failed).await;
             return Err(AgentError::Database(error.to_string()));
         }
         Ok(record)
