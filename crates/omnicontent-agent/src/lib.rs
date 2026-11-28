@@ -626,7 +626,9 @@ pub struct CaptionsRequest {
     pub target_language: Option<String>,
 }
 
-fn default_caption_format() -> String { "srt".to_owned() }
+fn default_caption_format() -> String {
+    "srt".to_owned()
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CaptionsResponse {
@@ -643,13 +645,20 @@ async fn create_captions(
 ) -> Result<Json<CaptionsResponse>, (StatusCode, Json<serde_json::Value>)> {
     state.get_job(id).await.map_err(api_error)?;
     if request.transcript.is_empty() || request.transcript.len() > 5000 {
-        return Err(api_error(AgentError::InvalidUrl("transcript must contain 1 to 5000 segments".into())));
+        return Err(api_error(AgentError::InvalidUrl(
+            "transcript must contain 1 to 5000 segments".into(),
+        )));
     }
-    let language = request.target_language.clone().unwrap_or_else(|| "original".to_owned());
+    let language = request
+        .target_language
+        .clone()
+        .unwrap_or_else(|| "original".to_owned());
     let segments = if let Some(target) = request.target_language.as_deref() {
         let generator = crate::gemini::GeminiClient::from_env()
             .map_err(|error| api_error(AgentError::Provider(error.to_string())))?;
-        generator.translate_transcript(&request.transcript, target).await
+        generator
+            .translate_transcript(&request.transcript, target)
+            .await
             .map_err(|error| api_error(AgentError::Provider(error.to_string())))?
     } else {
         request.transcript
@@ -657,8 +666,13 @@ async fn create_captions(
     let content = match request.format.to_ascii_lowercase().as_str() {
         "srt" => crate::captions::to_srt(&segments),
         "vtt" => crate::captions::to_vtt(&segments),
-        _ => return Err(api_error(AgentError::InvalidUrl("format must be srt or vtt".into()))),
-    }.map_err(|error| api_error(AgentError::InvalidUrl(error)))?;
+        _ => {
+            return Err(api_error(AgentError::InvalidUrl(
+                "format must be srt or vtt".into(),
+            )))
+        }
+    }
+    .map_err(|error| api_error(AgentError::InvalidUrl(error)))?;
     Ok(Json(CaptionsResponse {
         format: request.format.to_ascii_lowercase(),
         language,

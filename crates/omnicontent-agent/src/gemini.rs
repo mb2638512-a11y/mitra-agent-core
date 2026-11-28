@@ -347,10 +347,14 @@ impl GeminiClient {
         transcript: &[TranscriptSegment],
         target_language: &str,
     ) -> Result<Vec<TranscriptSegment>, PipelineError> {
-        if transcript.is_empty() || transcript.len() > 5_000
-            || target_language.trim().is_empty() || target_language.chars().count() > 80
+        if transcript.is_empty()
+            || transcript.len() > 5_000
+            || target_language.trim().is_empty()
+            || target_language.chars().count() > 80
         {
-            return Err(PipelineError::Provider("invalid transcript or target language".into()));
+            return Err(PipelineError::Provider(
+                "invalid transcript or target language".into(),
+            ));
         }
         let source = serde_json::to_string(transcript)
             .map_err(|error| PipelineError::Provider(error.to_string()))?;
@@ -358,23 +362,31 @@ impl GeminiClient {
             "Translate only the text of each subtitle cue into {target_language}. Preserve the exact number, order, start_ms and end_ms of every cue. Do not merge, split, omit or add cues. Keep names and meaning accurate. Return JSON only as {{\"segments\":[{{\"start_ms\":0,\"end_ms\":1,\"text\":\"translated text\"}}]}}. Source cues: {source}"
         );
         #[derive(Deserialize)]
-        struct TranslationPayload { segments: Vec<TranscriptSegment> }
+        struct TranslationPayload {
+            segments: Vec<TranscriptSegment>,
+        }
         let raw = self.generate_json(&prompt).await?;
-        let translated: TranslationPayload = serde_json::from_str(&raw)
-            .map_err(|error| PipelineError::Provider(format!("translation JSON could not be parsed: {error}")))?;
+        let translated: TranslationPayload = serde_json::from_str(&raw).map_err(|error| {
+            PipelineError::Provider(format!("translation JSON could not be parsed: {error}"))
+        })?;
         if translated.segments.len() != transcript.len()
-            || translated.segments.iter().zip(transcript).any(|(new, old)| {
-                new.start_ms != old.start_ms || new.end_ms != old.end_ms
-                    || new.text.trim().is_empty() || new.text.chars().count() > 10_000
-            })
+            || translated
+                .segments
+                .iter()
+                .zip(transcript)
+                .any(|(new, old)| {
+                    new.start_ms != old.start_ms
+                        || new.end_ms != old.end_ms
+                        || new.text.trim().is_empty()
+                        || new.text.chars().count() > 10_000
+                })
         {
             return Err(PipelineError::Provider(
-                "translation changed subtitle cue timing or returned invalid text".into()
+                "translation changed subtitle cue timing or returned invalid text".into(),
             ));
         }
         Ok(translated.segments)
     }
-
 }
 
 fn strip_json_fence(text: &str) -> &str {

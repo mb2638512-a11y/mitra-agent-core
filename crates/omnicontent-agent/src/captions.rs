@@ -71,8 +71,16 @@ mod tests {
 
     fn sample() -> Vec<TranscriptSegment> {
         vec![
-            TranscriptSegment { start_ms: 1_250, end_ms: 3_500, text: "Hello <world>".into() },
-            TranscriptSegment { start_ms: 4_000, end_ms: 5_250, text: "Next line".into() },
+            TranscriptSegment {
+                start_ms: 1_250,
+                end_ms: 3_500,
+                text: "Hello <world>".into(),
+            },
+            TranscriptSegment {
+                start_ms: 4_000,
+                end_ms: 5_250,
+                text: "Next line".into(),
+            },
         ]
     }
 
