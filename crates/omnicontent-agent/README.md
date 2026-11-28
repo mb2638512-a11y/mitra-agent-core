@@ -34,7 +34,7 @@ $env:MITRA_CONTENT_DATABASE_URL = "sqlite://data/omnicontent.db"
 cargo run
 
 The service listens on 127.0.0.1:8788 by default. Database URL can be
-overridden with MITRA_CONTENT_DATABASE_URL.
+overridden with MITRA_CONTENT_DATABASE_URL. Media storage defaults to `data/media`\nand can be changed with `MITRA_CONTENT_MEDIA_DIR`.
 
 ## API
 
@@ -42,7 +42,8 @@ overridden with MITRA_CONTENT_DATABASE_URL.
 - POST /api/v1/content/atomize
 - GET /api/v1/content
 - GET /api/v1/content/{id}
-- POST /api/v1/content/{id}/download (downloads the configured source URL into the private media directory; no path is exposed in the response)\n- POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
+- POST /api/v1/content/{id}/download (downloads the configured source URL into the private media directory; no path is exposed in the response)
+- POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
 
 Example job-creation request:
 {
