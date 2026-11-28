@@ -13,6 +13,7 @@ reusing any original source.
 - Typed job lifecycle with guarded and persisted state transitions.
 - Output types: transcript, summary, blog, short clips, LinkedIn post and X thread.
 - HTTPS source URL validation with local/private literal IP rejection.
+- Rust media downloader with DNS resolution and address pinning, private/reserved IP rejection, redirect revalidation, proxy bypass disabled, content-type checks, 512 MiB streaming cap, and generated storage filenames.
 - Provider-independent AI, media-processing and publishing traits.
 - Gemini generateContent adapter using GEMINI_API_KEY from the environment.
 - POST generation endpoint that turns supplied transcripts/captions into reviewable content assets.
