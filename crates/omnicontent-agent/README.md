@@ -17,6 +17,8 @@ reusing any original source.
 - FFmpeg speech-audio extraction through a fixed argv subprocess (no shell), one-hour duration cap, private-storage path checks and 14 MiB audio cap.
 - Transcript-grounded AI clip selection and actual MP4 rendering with bounded 5–60 second windows, up to 8 clips, CPU/thread and timeout limits.
 - Gemini inline-audio transcription with timestamp validation and language preservation.
+- Validated SRT and WebVTT subtitle generation with cue ordering, timestamp and text-size checks.
+- Optional Gemini subtitle translation that rejects any response that changes cue count or timestamps.
 - Provider-independent AI, media-processing and publishing traits.
 - Gemini generateContent adapter using GEMINI_API_KEY from the environment.
 - POST generation endpoint that turns supplied transcripts/captions into reviewable content assets.
@@ -50,6 +52,7 @@ overridden with MITRA_CONTENT_DATABASE_URL. Media storage defaults to `data/medi
 - POST /api/v1/content/{id}/clips (accepts the `transcript` array returned by transcription, asks Gemini to select highlights, renders MP4 clips with FFmpeg and stores them privately; requires the job to be downloaded)
 - POST /api/v1/content/{id}/process (one-call workflow: download → speech transcription → best-effort clip rendering → AI content generation; returns the transcript, rendered clip IDs and review-ready assets)
 - POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
+- POST /api/v1/content/{id}/captions (JSON: `{"format":"srt","transcript":[{"start_ms":0,"end_ms":2500,"text":"Hello"}]}`; use `format: "vtt"` for WebVTT. Add `target_language: "Urdu"` to translate while preserving cue timestamps.)
 
 Example job-creation request:
 {
@@ -70,6 +73,6 @@ A successful generation returns the job with generated assets and status `ready_
 
 ## Not yet implemented
 
-This is not yet a complete video-generation product. A user-facing asset editor, translations and OAuth publishing still require concrete adapters. Media acquisition, bounded FFmpeg speech-audio extraction, Gemini timestamped transcription, transcript-grounded clip selection and actual FFmpeg MP4 rendering are implemented. The one-call `/process` endpoint orchestrates the core pipeline. Clip rendering is best-effort: if clip selection/rendering fails, the transcript and reviewable text assets can still be returned with a `clip_warning`. Publishing remains manual and approval-gated. Publishing must remain approval-gated, use scoped OAuth credentials,
+This is not yet a complete video-generation product. A user-facing asset editor, OAuth publishing still requires concrete adapters. Captions are currently returned as text in the API response; a media-file download route and persisted subtitle assets remain future work. Media acquisition, bounded FFmpeg speech-audio extraction, Gemini timestamped transcription, transcript-grounded clip selection and actual FFmpeg MP4 rendering are implemented. The one-call `/process` endpoint orchestrates the core pipeline. Clip rendering is best-effort: if clip selection/rendering fails, the transcript and reviewable text assets can still be returned with a `clip_warning`. Publishing remains manual and approval-gated. Publishing must remain approval-gated, use scoped OAuth credentials,
 provider idempotency and audit receipts. Do not expose this local service to
 the public internet without MITRA authentication, authorization and rate limits.
