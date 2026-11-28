@@ -306,7 +306,9 @@ impl AppState {
         source_context: &str,
     ) -> Result<ContentJob, AgentError> {
         if source_context.trim().is_empty() {
-            return Err(AgentError::InvalidUrl("source_context cannot be empty".into()));
+            return Err(AgentError::InvalidUrl(
+                "source_context cannot be empty".into(),
+            ));
         }
         let job = self.get_job(id).await?;
         if job.status != JobStatus::Queued && job.status != JobStatus::Downloading {
@@ -316,8 +318,12 @@ impl AppState {
             .map_err(|error| AgentError::Provider(error.to_string()))?;
         self.transition(id, JobStatus::Analyzing).await?;
         let analysis = match crate::pipeline::ContentGenerator::analyze(
-            &generator, &job, source_context,
-        ).await {
+            &generator,
+            &job,
+            source_context,
+        )
+        .await
+        {
             Ok(analysis) => analysis,
             Err(error) => {
                 let _ = self.transition(id, JobStatus::Failed).await;
@@ -325,15 +331,14 @@ impl AppState {
             }
         };
         self.transition(id, JobStatus::GeneratingAssets).await?;
-        let generated = match crate::pipeline::ContentGenerator::generate(
-            &generator, &job, &analysis,
-        ).await {
-            Ok(generated) => generated,
-            Err(error) => {
-                let _ = self.transition(id, JobStatus::Failed).await;
-                return Err(AgentError::Provider(error.to_string()));
-            }
-        };
+        let generated =
+            match crate::pipeline::ContentGenerator::generate(&generator, &job, &analysis).await {
+                Ok(generated) => generated,
+                Err(error) => {
+                    let _ = self.transition(id, JobStatus::Failed).await;
+                    return Err(AgentError::Provider(error.to_string()));
+                }
+            };
         self.save_generated_assets(id, generated.assets).await
     }
 
@@ -591,8 +596,11 @@ async fn generate_content(
     Path(id): Path<Uuid>,
     Json(request): Json<GenerateRequest>,
 ) -> Result<Json<ContentJob>, (StatusCode, Json<serde_json::Value>)> {
-    state.generate_from_context(id, &request.source_context).await
-        .map(Json).map_err(api_error)
+    state
+        .generate_from_context(id, &request.source_context)
+        .await
+        .map(Json)
+        .map_err(api_error)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -643,16 +651,27 @@ async fn process_content_job(
                 return Err(error);
             }
         };
-        let (clips, clip_warning) = match state.render_source_clips(id, transcript.transcript.clone()).await {
+        let (clips, clip_warning) = match state
+            .render_source_clips(id, transcript.transcript.clone())
+            .await
+        {
             Ok(clips) => (clips, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
         let source_context = serde_json::to_string(&transcript)
             .map_err(|error| AgentError::Provider(error.to_string()))?;
         let job = state.generate_from_context(id, &source_context).await?;
-        Ok(ProcessResult { job, transcript, clips, clip_warning })
-    }.await;
-    result.map(|processed| (StatusCode::ACCEPTED, Json(processed))).map_err(api_error)
+        Ok(ProcessResult {
+            job,
+            transcript,
+            clips,
+            clip_warning,
+        })
+    }
+    .await;
+    result
+        .map(|processed| (StatusCode::ACCEPTED, Json(processed)))
+        .map_err(api_error)
 }
 
 async fn render_content_clips(
