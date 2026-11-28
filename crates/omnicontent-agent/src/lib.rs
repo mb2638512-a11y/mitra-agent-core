@@ -1,6 +1,7 @@
 //! Rust-native OmniContent capability for MITRA.
 pub mod pipeline;
 pub mod media;
+pub mod media_processing;
 pub mod gemini;
 
 use axum::{extract::{Path, State}, http::StatusCode, routing::{get, post}, Json, Router};
@@ -199,6 +200,33 @@ impl AppState {
         Ok(record)
     }
 
+    pub async fn transcribe_source(&self, id: Uuid) -> Result<crate::pipeline::VideoAnalysis, AgentError> {
+        let job = self.get_job(id).await?;
+        if job.status != JobStatus::Downloading {
+            return Err(AgentError::InvalidTransition);
+        }
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT storage_path, content_type FROM content_media WHERE job_id = ? ORDER BY created_at_unix DESC LIMIT 1"
+        ).bind(id.to_string()).fetch_optional(&self.pool).await
+            .map_err(|error| AgentError::Database(error.to_string()))?;
+        let (stored_path, content_type) = row.ok_or(AgentError::NotFound)?;
+        if !content_type.starts_with("video/") && !content_type.starts_with("audio/") {
+            return Err(AgentError::Media("stored source is not an audio/video media type".into()));
+        }
+        let ffmpeg = std::env::var("MITRA_FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".to_owned());
+        let processor = crate::media_processing::FfmpegProcessor::new(self.media_root.clone(), ffmpeg);
+        let audio_path = processor.extract_speech_audio(PathBuf::from(stored_path).as_path()).await
+            .map_err(|error| AgentError::Media(error.to_string()))?;
+        let result = async {
+            let generator = crate::gemini::GeminiClient::from_env()
+                .map_err(|error| AgentError::Provider(error.to_string()))?;
+            generator.transcribe_audio(&audio_path, &job.language).await
+                .map_err(|error| AgentError::Provider(error.to_string()))
+        }.await;
+        let _ = tokio::fs::remove_file(audio_path).await;
+        result
+    }
+
     pub async fn get_media_path(&self, id: Uuid) -> Result<PathBuf, AgentError> {
         let row: Option<(String,)> = sqlx::query_as(
             "SELECT storage_path FROM content_media WHERE id = ?"
@@ -354,6 +382,12 @@ pub struct MediaRecord {
     pub bytes: u64,
 }
 
+async fn transcribe_content_source(
+    State(state): State<AppState>, Path(id): Path<Uuid>,
+) -> Result<Json<crate::pipeline::VideoAnalysis>, (StatusCode, Json<serde_json::Value>)> {
+    state.transcribe_source(id).await.map(Json).map_err(api_error)
+}
+
 async fn download_content_source(
     State(state): State<AppState>, Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<MediaRecord>), (StatusCode, Json<serde_json::Value>)> {
@@ -381,6 +415,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/content/:id", get(get_content_job))
         .route("/api/v1/content/:id/generate", post(generate_content))
         .route("/api/v1/content/:id/download", post(download_content_source))
+        .route("/api/v1/content/:id/transcribe", post(transcribe_content_source))
         .with_state(state)
 }
 
