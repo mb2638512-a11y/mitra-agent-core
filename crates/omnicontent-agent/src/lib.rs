@@ -1,4 +1,5 @@
 //! Rust-native OmniContent capability for MITRA.
+pub mod captions;
 pub mod gemini;
 pub mod media;
 pub mod media_processing;
@@ -616,6 +617,55 @@ pub struct RenderClipsRequest {
     pub transcript: Vec<crate::pipeline::TranscriptSegment>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct CaptionsRequest {
+    pub transcript: Vec<crate::pipeline::TranscriptSegment>,
+    #[serde(default = "default_caption_format")]
+    pub format: String,
+    #[serde(default)]
+    pub target_language: Option<String>,
+}
+
+fn default_caption_format() -> String { "srt".to_owned() }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CaptionsResponse {
+    pub format: String,
+    pub language: String,
+    pub translated: bool,
+    pub content: String,
+}
+
+async fn create_captions(
+    State(_state): State<AppState>,
+    Path(_id): Path<Uuid>,
+    Json(request): Json<CaptionsRequest>,
+) -> Result<Json<CaptionsResponse>, (StatusCode, Json<serde_json::Value>)> {
+    if request.transcript.is_empty() || request.transcript.len() > 5000 {
+        return Err(api_error(AgentError::InvalidUrl("transcript must contain 1 to 5000 segments".into())));
+    }
+    let language = request.target_language.clone().unwrap_or_else(|| "original".to_owned());
+    let segments = if let Some(target) = request.target_language.as_deref() {
+        let generator = crate::gemini::GeminiClient::from_env()
+            .map_err(|error| api_error(AgentError::Provider(error.to_string())))?;
+        generator.translate_transcript(&request.transcript, target).await
+            .map_err(|error| api_error(AgentError::Provider(error.to_string())))?
+    } else {
+        request.transcript
+    };
+    let content = match request.format.to_ascii_lowercase().as_str() {
+        "srt" => crate::captions::to_srt(&segments),
+        "vtt" => crate::captions::to_vtt(&segments),
+        _ => return Err(api_error(AgentError::InvalidUrl("format must be srt or vtt".into()))),
+    }.map_err(|error| api_error(AgentError::InvalidUrl(error)))?;
+    Ok(Json(CaptionsResponse {
+        format: request.format.to_ascii_lowercase(),
+        language,
+        translated: request.target_language.is_some(),
+        content,
+    }))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenderedClipRecord {
     pub id: Uuid,
@@ -737,6 +787,7 @@ pub fn router(state: AppState) -> Router {
             post(transcribe_content_source),
         )
         .route("/api/v1/content/:id/clips", post(render_content_clips))
+        .route("/api/v1/content/:id/captions", post(create_captions))
         .route("/api/v1/content/:id/process", post(process_content_job))
         .with_state(state)
 }
