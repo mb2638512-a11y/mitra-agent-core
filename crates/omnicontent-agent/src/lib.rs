@@ -5,7 +5,7 @@ pub mod gemini;
 use axum::{extract::{Path, State}, http::StatusCode, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::{sqlite::{SqliteConnectOptions, SqlitePoolOptions}, SqlitePool};
-use std::{net::{IpAddr, Ipv6Addr}, str::FromStr, time::{SystemTime, UNIX_EPOCH}};
+use std::{net::IpAddr, str::FromStr, time::{SystemTime, UNIX_EPOCH}};
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
