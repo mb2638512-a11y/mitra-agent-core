@@ -72,20 +72,27 @@ impl FfmpegProcessor {
         if clips.is_empty() || clips.len() > 8 {
             return Err(FfmpegError::InvalidClip);
         }
-        let root = fs::canonicalize(&self.storage_root).await
+        let root = fs::canonicalize(&self.storage_root)
+            .await
             .map_err(|error| FfmpegError::Storage(error.to_string()))?;
-        let source = fs::canonicalize(source).await
+        let source = fs::canonicalize(source)
+            .await
             .map_err(|error| FfmpegError::InvalidPath(error.to_string()))?;
         if !source.starts_with(&root) || !source.is_file() {
-            return Err(FfmpegError::InvalidPath("source must be a stored media file".into()));
+            return Err(FfmpegError::InvalidPath(
+                "source must be a stored media file".into(),
+            ));
         }
         let mut rendered = Vec::with_capacity(clips.len());
         let mut previous_end = 0_u64;
         for clip in clips {
             let duration = clip.end_ms.saturating_sub(clip.start_ms);
-            if clip.start_ms < previous_end || clip.end_ms > 3_600_000
+            if clip.start_ms < previous_end
+                || clip.end_ms > 3_600_000
                 || !(5_000..=60_000).contains(&duration)
-                || clip.title.trim().is_empty() || clip.title.chars().count() > 100 {
+                || clip.title.trim().is_empty()
+                || clip.title.chars().count() > 100
+            {
                 cleanup_rendered(&rendered).await;
                 return Err(FfmpegError::InvalidClip);
             }
@@ -98,21 +105,35 @@ impl FfmpegProcessor {
             command
                 .arg("-nostdin")
                 .arg("-hide_banner")
-                .arg("-loglevel").arg("error")
+                .arg("-loglevel")
+                .arg("error")
                 .arg("-y")
-                .arg("-protocol_whitelist").arg("file,pipe")
-                .arg("-ss").arg(start)
-                .arg("-i").arg(&source)
-                .arg("-t").arg(length)
-                .arg("-map").arg("0:v:0")
-                .arg("-map").arg("0:a:0?")
-                .arg("-threads").arg("2")
-                .arg("-c:v").arg("libx264")
-                .arg("-preset").arg("veryfast")
-                .arg("-crf").arg("24")
-                .arg("-c:a").arg("aac")
-                .arg("-b:a").arg("96k")
-                .arg("-movflags").arg("+faststart")
+                .arg("-protocol_whitelist")
+                .arg("file,pipe")
+                .arg("-ss")
+                .arg(start)
+                .arg("-i")
+                .arg(&source)
+                .arg("-t")
+                .arg(length)
+                .arg("-map")
+                .arg("0:v:0")
+                .arg("-map")
+                .arg("0:a:0?")
+                .arg("-threads")
+                .arg("2")
+                .arg("-c:v")
+                .arg("libx264")
+                .arg("-preset")
+                .arg("veryfast")
+                .arg("-crf")
+                .arg("24")
+                .arg("-c:a")
+                .arg("aac")
+                .arg("-b:a")
+                .arg("96k")
+                .arg("-movflags")
+                .arg("+faststart")
                 .arg(&output)
                 .kill_on_drop(true);
             let result = timeout(Duration::from_secs(180), command.output()).await;
@@ -134,7 +155,8 @@ impl FfmpegProcessor {
                 let stderr = String::from_utf8_lossy(&output_result.stderr);
                 return Err(FfmpegError::Process(stderr.chars().take(1200).collect()));
             }
-            let metadata = fs::metadata(&output).await
+            let metadata = fs::metadata(&output)
+                .await
                 .map_err(|error| FfmpegError::Storage(error.to_string()))?;
             if metadata.len() == 0 || metadata.len() > 256 * 1024 * 1024 {
                 let _ = fs::remove_file(&output).await;
