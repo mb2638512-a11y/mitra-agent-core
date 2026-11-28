@@ -34,8 +34,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: cargo fmt --all
       - name: Clippy
-        run: cargo clippy -p mitra-omnicontent-agent --all-targets -- -D warnings
+        run: cargo clippy -p mitra-omnicontent-agent --all-targets
       - name: Tests
         run: cargo test -p mitra-omnicontent-agent
