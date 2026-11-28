@@ -26,6 +26,8 @@ pub enum FfmpegError {
     Timeout,
     #[error("compressed audio exceeds the transcription size limit")]
     AudioTooLarge,
+    #[error("rendered clip exceeds the 256 MiB output limit")]
+    OutputTooLarge,
     #[error("media storage failed: {0}")]
     Storage(String),
     #[error("clip window is invalid or exceeds configured limits")]
@@ -161,7 +163,7 @@ impl FfmpegProcessor {
             if metadata.len() == 0 || metadata.len() > 256 * 1024 * 1024 {
                 let _ = fs::remove_file(&output).await;
                 cleanup_rendered(&rendered).await;
-                return Err(FfmpegError::AudioTooLarge);
+                return Err(FfmpegError::OutputTooLarge);
             }
             rendered.push(RenderedClip {
                 id,
