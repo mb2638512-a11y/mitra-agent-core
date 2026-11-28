@@ -300,6 +300,43 @@ impl AppState {
         result
     }
 
+    pub async fn generate_from_context(
+        &self,
+        id: Uuid,
+        source_context: &str,
+    ) -> Result<ContentJob, AgentError> {
+        if source_context.trim().is_empty() {
+            return Err(AgentError::InvalidUrl("source_context cannot be empty".into()));
+        }
+        let job = self.get_job(id).await?;
+        if job.status != JobStatus::Queued && job.status != JobStatus::Downloading {
+            return Err(AgentError::InvalidTransition);
+        }
+        let generator = crate::gemini::GeminiClient::from_env()
+            .map_err(|error| AgentError::Provider(error.to_string()))?;
+        self.transition(id, JobStatus::Analyzing).await?;
+        let analysis = match crate::pipeline::ContentGenerator::analyze(
+            &generator, &job, source_context,
+        ).await {
+            Ok(analysis) => analysis,
+            Err(error) => {
+                let _ = self.transition(id, JobStatus::Failed).await;
+                return Err(AgentError::Provider(error.to_string()));
+            }
+        };
+        self.transition(id, JobStatus::GeneratingAssets).await?;
+        let generated = match crate::pipeline::ContentGenerator::generate(
+            &generator, &job, &analysis,
+        ).await {
+            Ok(generated) => generated,
+            Err(error) => {
+                let _ = self.transition(id, JobStatus::Failed).await;
+                return Err(AgentError::Provider(error.to_string()));
+            }
+        };
+        self.save_generated_assets(id, generated.assets).await
+    }
+
     pub async fn render_source_clips(
         &self,
         id: Uuid,
@@ -554,45 +591,16 @@ async fn generate_content(
     Path(id): Path<Uuid>,
     Json(request): Json<GenerateRequest>,
 ) -> Result<Json<ContentJob>, (StatusCode, Json<serde_json::Value>)> {
-    if request.source_context.trim().is_empty() {
-        return Err(api_error(AgentError::InvalidUrl(
-            "source_context cannot be empty".into(),
-        )));
-    }
-    let result = async {
-        let job = state.get_job(id).await?;
-        if job.status != JobStatus::Queued && job.status != JobStatus::Downloading {
-            return Err(AgentError::InvalidTransition);
-        }
-        let generator = crate::gemini::GeminiClient::from_env()
-            .map_err(|error| AgentError::Provider(error.to_string()))?;
-        state.transition(id, JobStatus::Analyzing).await?;
-        let analysis = match crate::pipeline::ContentGenerator::analyze(
-            &generator,
-            &job,
-            &request.source_context,
-        )
-        .await
-        {
-            Ok(analysis) => analysis,
-            Err(error) => {
-                let _ = state.transition(id, JobStatus::Failed).await;
-                return Err(AgentError::Provider(error.to_string()));
-            }
-        };
-        state.transition(id, JobStatus::GeneratingAssets).await?;
-        let generated =
-            match crate::pipeline::ContentGenerator::generate(&generator, &job, &analysis).await {
-                Ok(generated) => generated,
-                Err(error) => {
-                    let _ = state.transition(id, JobStatus::Failed).await;
-                    return Err(AgentError::Provider(error.to_string()));
-                }
-            };
-        state.save_generated_assets(id, generated.assets).await
-    }
-    .await;
-    result.map(Json).map_err(api_error)
+    state.generate_from_context(id, &request.source_context).await
+        .map(Json).map_err(api_error)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessResult {
+    pub job: ContentJob,
+    pub transcript: crate::pipeline::VideoAnalysis,
+    pub clips: Vec<RenderedClipRecord>,
+    pub clip_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -616,6 +624,35 @@ pub struct MediaRecord {
     pub job_id: Uuid,
     pub content_type: String,
     pub bytes: u64,
+}
+
+async fn process_content_job(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<ProcessResult>), (StatusCode, Json<serde_json::Value>)> {
+    let result = async {
+        let job = state.get_job(id).await?;
+        if job.status != JobStatus::Queued {
+            return Err(AgentError::InvalidTransition);
+        }
+        state.download_source(id).await?;
+        let transcript = match state.transcribe_source(id).await {
+            Ok(transcript) => transcript,
+            Err(error) => {
+                let _ = state.transition(id, JobStatus::Failed).await;
+                return Err(error);
+            }
+        };
+        let (clips, clip_warning) = match state.render_source_clips(id, transcript.transcript.clone()).await {
+            Ok(clips) => (clips, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let source_context = serde_json::to_string(&transcript)
+            .map_err(|error| AgentError::Provider(error.to_string()))?;
+        let job = state.generate_from_context(id, &source_context).await?;
+        Ok(ProcessResult { job, transcript, clips, clip_warning })
+    }.await;
+    result.map(|processed| (StatusCode::ACCEPTED, Json(processed))).map_err(api_error)
 }
 
 async fn render_content_clips(
@@ -681,6 +718,7 @@ pub fn router(state: AppState) -> Router {
             post(transcribe_content_source),
         )
         .route("/api/v1/content/:id/clips", post(render_content_clips))
+        .route("/api/v1/content/:id/process", post(process_content_job))
         .with_state(state)
 }
 
