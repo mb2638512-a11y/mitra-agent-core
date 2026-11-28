@@ -8,7 +8,7 @@ use thiserror::Error;
 use tokio::{fs, process::Command, time::timeout};
 use uuid::Uuid;
 
-pub const MAX_TRANSCRIPTION_AUDIO_BYTES: u64 = 18 * 1024 * 1024;
+pub const MAX_TRANSCRIPTION_AUDIO_BYTES: u64 = 14 * 1024 * 1024;
 const MAX_SOURCE_DURATION_SECONDS: &str = "3600";
 
 #[derive(Debug, Error)]
@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn transcription_audio_limit_is_bounded() {
-        assert_eq!(MAX_TRANSCRIPTION_AUDIO_BYTES, 18 * 1024 * 1024);
+        assert_eq!(MAX_TRANSCRIPTION_AUDIO_BYTES, 14 * 1024 * 1024);
         assert_eq!(MAX_SOURCE_DURATION_SECONDS, "3600");
     }
 }
