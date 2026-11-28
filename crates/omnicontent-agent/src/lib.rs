@@ -274,6 +274,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn jobs_survive_database_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("restart-test.db");
+        let database_url = format!("sqlite://{}", database_path.display());
+
+        let job_id = {
+            let state = AppState::open(&database_url).await.unwrap();
+            let job = state.create_job(AtomizeRequest {
+                source_url: "https://example.com/persistent.mp4".into(),
+                outputs: default_outputs(),
+                language: Some("en".into()),
+            }).await.unwrap();
+            job.id
+        };
+
+        let reopened = AppState::open(&database_url).await.unwrap();
+        let restored = reopened.get_job(job_id).await.unwrap();
+        assert_eq!(restored.id, job_id);
+        assert_eq!(restored.status, JobStatus::Queued);
+        assert_eq!(reopened.list_jobs().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn rejects_skipped_pipeline_states() {
         let state = test_state().await;
         let job = state.create_job(AtomizeRequest {
