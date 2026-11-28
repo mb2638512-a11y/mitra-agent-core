@@ -637,10 +637,11 @@ pub struct CaptionsResponse {
 }
 
 async fn create_captions(
-    State(_state): State<AppState>,
-    Path(_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
     Json(request): Json<CaptionsRequest>,
 ) -> Result<Json<CaptionsResponse>, (StatusCode, Json<serde_json::Value>)> {
+    state.get_job(id).await.map_err(api_error)?;
     if request.transcript.is_empty() || request.transcript.len() > 5000 {
         return Err(api_error(AgentError::InvalidUrl("transcript must contain 1 to 5000 segments".into())));
     }
