@@ -213,16 +213,15 @@ impl AppState {
         if !content_type.starts_with("video/") && !content_type.starts_with("audio/") {
             return Err(AgentError::Media("stored source is not an audio/video media type".into()));
         }
+        let generator = crate::gemini::GeminiClient::from_env()
+            .map_err(|error| AgentError::Provider(error.to_string()))?;
         let ffmpeg = std::env::var("MITRA_FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".to_owned());
         let processor = crate::media_processing::FfmpegProcessor::new(self.media_root.clone(), ffmpeg);
-        let audio_path = processor.extract_speech_audio(PathBuf::from(stored_path).as_path()).await
+        let source_path = PathBuf::from(stored_path);
+        let audio_path = processor.extract_speech_audio(&source_path).await
             .map_err(|error| AgentError::Media(error.to_string()))?;
-        let result = async {
-            let generator = crate::gemini::GeminiClient::from_env()
-                .map_err(|error| AgentError::Provider(error.to_string()))?;
-            generator.transcribe_audio(&audio_path, &job.language).await
-                .map_err(|error| AgentError::Provider(error.to_string()))
-        }.await;
+        let result = generator.transcribe_audio(&audio_path, &job.language).await
+            .map_err(|error| AgentError::Provider(error.to_string()));
         let _ = tokio::fs::remove_file(audio_path).await;
         result
     }
