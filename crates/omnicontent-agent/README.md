@@ -42,7 +42,7 @@ overridden with MITRA_CONTENT_DATABASE_URL.
 - POST /api/v1/content/atomize
 - GET /api/v1/content
 - GET /api/v1/content/{id}
-- POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
+- POST /api/v1/content/{id}/download (downloads the configured source URL into the private media directory; no path is exposed in the response)\n- POST /api/v1/content/{id}/generate (JSON: `{"source_context":"transcript or captions text"}`)
 
 Example job-creation request:
 {
@@ -61,6 +61,6 @@ A successful generation returns the job with generated assets and status `ready_
 
 ## Not yet implemented
 
-This is not yet a complete video-generation product. Actual media fetching, DNS-pinned SSRF-safe downloads, automatic speech transcription, FFmpeg rendering, asset storage/editor, translations and OAuth publishing still require concrete adapters. The Gemini adapter currently generates from text context supplied by the caller; it does not fetch video files or render clips. Publishing must remain approval-gated, use scoped OAuth credentials,
+This is not yet a complete video-generation product. Automatic speech transcription, FFmpeg rendering, a user-facing asset editor, translations and OAuth publishing still require concrete adapters. Media acquisition now exists as an explicit download endpoint with DNS pinning, redirect revalidation, private/reserved address blocking, proxy bypass disabled and a 512 MiB streaming cap. The Gemini adapter currently generates from text context supplied by the caller; it does not fetch video files or render clips. Publishing must remain approval-gated, use scoped OAuth credentials,
 provider idempotency and audit receipts. Do not expose this local service to
 the public internet without MITRA authentication, authorization and rate limits.
