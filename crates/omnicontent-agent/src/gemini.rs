@@ -131,6 +131,17 @@ fn strip_json_fence(text: &str) -> &str {
     trimmed
 }
 
+fn output_kind_name(kind: &OutputKind) -> &'static str {
+    match kind {
+        OutputKind::Transcript => "transcript",
+        OutputKind::Summary => "summary",
+        OutputKind::Blog => "blog",
+        OutputKind::ShortClips => "short_clips",
+        OutputKind::LinkedInPost => "linkedin_post",
+        OutputKind::XThread => "x_thread",
+    }
+}
+
 fn output_kind(name: &str) -> Option<OutputKind> {
     match name.trim().to_ascii_lowercase().as_str() {
         "transcript" => Some(OutputKind::Transcript),
@@ -174,7 +185,7 @@ impl ContentGenerator for GeminiClient {
         job: &ContentJob,
         analysis: &VideoAnalysis,
     ) -> Result<GeneratedContent, PipelineError> {
-        let requested = job.requested_outputs.iter().map(|kind| format!("{kind:?}").to_ascii_lowercase()).collect::<Vec<_>>();
+        let requested = job.requested_outputs.iter().map(output_kind_name).collect::<Vec<_>>();
         let source = serde_json::to_string(analysis)
             .map_err(|error| PipelineError::Provider(error.to_string()))?;
         let prompt = format!(
@@ -216,6 +227,7 @@ mod tests {
         assert_eq!(output_kind("linkedin_post"), Some(OutputKind::LinkedInPost));
         assert_eq!(output_kind("x_thread"), Some(OutputKind::XThread));
         assert_eq!(output_kind("unknown"), None);
+        assert_eq!(output_kind_name(&OutputKind::ShortClips), "short_clips");
     }
 
     #[test]
