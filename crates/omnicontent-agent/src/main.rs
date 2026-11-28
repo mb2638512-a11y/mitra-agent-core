@@ -5,7 +5,9 @@ use tracing_subscriber::EnvFilter;
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let port = std::env::var("MITRA_CONTENT_PORT")
@@ -22,8 +24,8 @@ async fn main() {
         }
     }
 
-    let media_root = std::env::var("MITRA_CONTENT_MEDIA_DIR")
-        .unwrap_or_else(|_| "data/media".to_owned());
+    let media_root =
+        std::env::var("MITRA_CONTENT_MEDIA_DIR").unwrap_or_else(|_| "data/media".to_owned());
 
     let state = match AppState::open_with_media_root(&database_url, media_root).await {
         Ok(state) => state,

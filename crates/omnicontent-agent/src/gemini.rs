@@ -1,12 +1,17 @@
 //! Gemini generateContent adapter. It consumes supplied transcript/context text;
 //! it does not download or decode media by itself.
 
-use crate::{pipeline::{ContentGenerator, GeneratedContent, PipelineError, TranscriptSegment, VideoAnalysis}, ContentAsset, ContentJob, OutputKind};
+use crate::{
+    pipeline::{
+        ContentGenerator, GeneratedContent, PipelineError, TranscriptSegment, VideoAnalysis,
+    },
+    ContentAsset, ContentJob, OutputKind,
+};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::{header::HeaderMap, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{env, path::Path, time::Duration};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 #[derive(Clone)]
 pub struct GeminiClient {
@@ -83,14 +88,24 @@ impl GeminiClient {
             return Err(PipelineError::ProviderNotConfigured("GEMINI_API_KEY"));
         }
         let model = env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-2.5-flash".to_owned());
-        if model.is_empty() || !model.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
-            return Err(PipelineError::Provider("GEMINI_MODEL contains unsupported characters".into()));
+        if model.is_empty()
+            || !model
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            return Err(PipelineError::Provider(
+                "GEMINI_MODEL contains unsupported characters".into(),
+            ));
         }
         let http = Client::builder()
             .timeout(Duration::from_secs(240))
             .build()
             .map_err(|error| PipelineError::Provider(error.to_string()))?;
-        Ok(Self { http, api_key, model })
+        Ok(Self {
+            http,
+            api_key,
+            model,
+        })
     }
 
     async fn generate_json(&self, prompt: &str) -> Result<String, PipelineError> {
@@ -99,7 +114,9 @@ impl GeminiClient {
             self.model
         );
         let request = GeminiRequest {
-            contents: [GeminiContent { parts: [GeminiPart { text: prompt }] }],
+            contents: [GeminiContent {
+                parts: [GeminiPart { text: prompt }],
+            }],
             generation_config: GenerationConfig {
                 temperature: 0.4,
                 response_mime_type: "application/json",
@@ -108,23 +125,47 @@ impl GeminiClient {
         let mut headers = HeaderMap::new();
         headers.insert(
             "x-goog-api-key",
-            self.api_key.parse().map_err(|_| PipelineError::Provider("invalid Gemini API key header".into()))?,
+            self.api_key
+                .parse()
+                .map_err(|_| PipelineError::Provider("invalid Gemini API key header".into()))?,
         );
-        let response = self.http.post(endpoint).headers(headers).json(&request).send().await
+        let response = self
+            .http
+            .post(endpoint)
+            .headers(headers)
+            .json(&request)
+            .send()
+            .await
             .map_err(|error| PipelineError::Provider(format!("Gemini request failed: {error}")))?;
         let status = response.status();
-        let body: Value = response.json().await
-            .map_err(|error| PipelineError::Provider(format!("Gemini returned invalid JSON: {error}")))?;
+        let body: Value = response.json().await.map_err(|error| {
+            PipelineError::Provider(format!("Gemini returned invalid JSON: {error}"))
+        })?;
         if !status.is_success() {
-            let message = body.pointer("/error/message").and_then(Value::as_str)
+            let message = body
+                .pointer("/error/message")
+                .and_then(Value::as_str)
                 .unwrap_or("Gemini API request was rejected");
-            return Err(PipelineError::Provider(format!("Gemini HTTP {}: {}", status.as_u16(), message)));
+            return Err(PipelineError::Provider(format!(
+                "Gemini HTTP {}: {}",
+                status.as_u16(),
+                message
+            )));
         }
-        let text = body.pointer("/candidates/0/content/parts")
+        let text = body
+            .pointer("/candidates/0/content/parts")
             .and_then(Value::as_array)
-            .map(|parts| parts.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"))
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
             .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| PipelineError::Provider("Gemini response contained no text candidate".into()))?;
+            .ok_or_else(|| {
+                PipelineError::Provider("Gemini response contained no text candidate".into())
+            })?;
         Ok(strip_json_fence(&text).to_owned())
     }
 
@@ -135,12 +176,16 @@ impl GeminiClient {
         audio_path: &Path,
         requested_language: &str,
     ) -> Result<VideoAnalysis, PipelineError> {
-        let metadata = tokio::fs::metadata(audio_path).await
+        let metadata = tokio::fs::metadata(audio_path)
+            .await
             .map_err(|error| PipelineError::Provider(format!("audio file unavailable: {error}")))?;
         if metadata.len() == 0 || metadata.len() > 14 * 1024 * 1024 {
-            return Err(PipelineError::Provider("audio file must be between 1 byte and 14 MiB".into()));
+            return Err(PipelineError::Provider(
+                "audio file must be between 1 byte and 14 MiB".into(),
+            ));
         }
-        let audio = tokio::fs::read(audio_path).await
+        let audio = tokio::fs::read(audio_path)
+            .await
             .map_err(|error| PipelineError::Provider(format!("audio read failed: {error}")))?;
         let encoded = STANDARD.encode(audio);
         let prompt = format!(
@@ -166,27 +211,59 @@ impl GeminiClient {
         let mut headers = HeaderMap::new();
         headers.insert(
             "x-goog-api-key",
-            self.api_key.parse().map_err(|_| PipelineError::Provider("invalid Gemini API key header".into()))?,
+            self.api_key
+                .parse()
+                .map_err(|_| PipelineError::Provider("invalid Gemini API key header".into()))?,
         );
-        let response = self.http.post(endpoint).headers(headers).json(&request).send().await
-            .map_err(|error| PipelineError::Provider(format!("Gemini transcription request failed: {error}")))?;
+        let response = self
+            .http
+            .post(endpoint)
+            .headers(headers)
+            .json(&request)
+            .send()
+            .await
+            .map_err(|error| {
+                PipelineError::Provider(format!("Gemini transcription request failed: {error}"))
+            })?;
         let status = response.status();
-        let body: Value = response.json().await
-            .map_err(|error| PipelineError::Provider(format!("Gemini returned invalid transcription JSON: {error}")))?;
+        let body: Value = response.json().await.map_err(|error| {
+            PipelineError::Provider(format!(
+                "Gemini returned invalid transcription JSON: {error}"
+            ))
+        })?;
         if !status.is_success() {
-            let message = body.pointer("/error/message").and_then(Value::as_str)
+            let message = body
+                .pointer("/error/message")
+                .and_then(Value::as_str)
                 .unwrap_or("Gemini transcription request was rejected");
-            return Err(PipelineError::Provider(format!("Gemini HTTP {}: {}", status.as_u16(), message)));
+            return Err(PipelineError::Provider(format!(
+                "Gemini HTTP {}: {}",
+                status.as_u16(),
+                message
+            )));
         }
-        let text = body.pointer("/candidates/0/content/parts")
+        let text = body
+            .pointer("/candidates/0/content/parts")
             .and_then(Value::as_array)
-            .map(|parts| parts.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"))
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
             .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| PipelineError::Provider("Gemini transcription returned no text".into()))?;
+            .ok_or_else(|| {
+                PipelineError::Provider("Gemini transcription returned no text".into())
+            })?;
         let parsed: AudioTranscriptPayload = serde_json::from_str(strip_json_fence(&text))
-            .map_err(|error| PipelineError::Provider(format!("transcription JSON could not be parsed: {error}")))?;
+            .map_err(|error| {
+                PipelineError::Provider(format!("transcription JSON could not be parsed: {error}"))
+            })?;
         if parsed.segments.is_empty() || parsed.segments.len() > 5000 {
-            return Err(PipelineError::Provider("transcription returned an empty or oversized segment list".into()));
+            return Err(PipelineError::Provider(
+                "transcription returned an empty or oversized segment list".into(),
+            ));
         }
         let mut previous_start = 0_u64;
         for segment in &parsed.segments {
@@ -195,7 +272,9 @@ impl GeminiClient {
                 || segment.end_ms > 3_600_000
                 || segment.start_ms < previous_start
             {
-                return Err(PipelineError::Provider("transcription contained invalid timestamps or empty segments".into()));
+                return Err(PipelineError::Provider(
+                    "transcription contained invalid timestamps or empty segments".into(),
+                ));
             }
             previous_start = segment.start_ms;
         }
@@ -205,7 +284,9 @@ impl GeminiClient {
             description: None,
             duration_ms,
             transcript: parsed.segments,
-            language: parsed.language.unwrap_or_else(|| requested_language.to_owned()),
+            language: parsed
+                .language
+                .unwrap_or_else(|| requested_language.to_owned()),
         })
     }
 }
@@ -213,10 +294,18 @@ impl GeminiClient {
 fn strip_json_fence(text: &str) -> &str {
     let trimmed = text.trim();
     if let Some(without_open) = trimmed.strip_prefix("```json") {
-        return without_open.trim().strip_suffix("```").unwrap_or(without_open.trim()).trim();
+        return without_open
+            .trim()
+            .strip_suffix("```")
+            .unwrap_or(without_open.trim())
+            .trim();
     }
     if let Some(without_open) = trimmed.strip_prefix("```") {
-        return without_open.trim().strip_suffix("```").unwrap_or(without_open.trim()).trim();
+        return without_open
+            .trim()
+            .strip_suffix("```")
+            .unwrap_or(without_open.trim())
+            .trim();
     }
     trimmed
 }
@@ -252,15 +341,18 @@ impl ContentGenerator for GeminiClient {
         media_reference: &str,
     ) -> Result<VideoAnalysis, PipelineError> {
         if media_reference.trim().is_empty() {
-            return Err(PipelineError::Provider("transcript or media context is required".into()));
+            return Err(PipelineError::Provider(
+                "transcript or media context is required".into(),
+            ));
         }
         let prompt = format!(
             "Analyze the supplied video transcript or textual media context. Do not claim to have watched or downloaded a video. Return only JSON with keys title, description, duration_ms (null if unknown), language, transcript. transcript is an array of objects with start_ms, end_ms, text; use an empty array if timestamps are unavailable. Requested language: {}. Source context:\n{}",
             job.language, media_reference
         );
         let raw = self.generate_json(&prompt).await?;
-        let parsed: AnalysisPayload = serde_json::from_str(&raw)
-            .map_err(|error| PipelineError::Provider(format!("Gemini analysis JSON could not be parsed: {error}")))?;
+        let parsed: AnalysisPayload = serde_json::from_str(&raw).map_err(|error| {
+            PipelineError::Provider(format!("Gemini analysis JSON could not be parsed: {error}"))
+        })?;
         Ok(VideoAnalysis {
             title: parsed.title,
             description: parsed.description,
@@ -275,7 +367,11 @@ impl ContentGenerator for GeminiClient {
         job: &ContentJob,
         analysis: &VideoAnalysis,
     ) -> Result<GeneratedContent, PipelineError> {
-        let requested = job.requested_outputs.iter().map(output_kind_name).collect::<Vec<_>>();
+        let requested = job
+            .requested_outputs
+            .iter()
+            .map(output_kind_name)
+            .collect::<Vec<_>>();
         let source = serde_json::to_string(analysis)
             .map_err(|error| PipelineError::Provider(error.to_string()))?;
         let prompt = format!(
@@ -283,14 +379,22 @@ impl ContentGenerator for GeminiClient {
             requested.join(", "), job.language, source
         );
         let raw = self.generate_json(&prompt).await?;
-        let parsed: AssetsPayload = serde_json::from_str(&raw)
-            .map_err(|error| PipelineError::Provider(format!("Gemini assets JSON could not be parsed: {error}")))?;
+        let parsed: AssetsPayload = serde_json::from_str(&raw).map_err(|error| {
+            PipelineError::Provider(format!("Gemini assets JSON could not be parsed: {error}"))
+        })?;
         let mut assets = Vec::with_capacity(parsed.assets.len());
         for asset in parsed.assets {
-            let kind = output_kind(&asset.kind)
-                .ok_or_else(|| PipelineError::Provider(format!("Gemini returned unsupported asset kind: {}", asset.kind)))?;
+            let kind = output_kind(&asset.kind).ok_or_else(|| {
+                PipelineError::Provider(format!(
+                    "Gemini returned unsupported asset kind: {}",
+                    asset.kind
+                ))
+            })?;
             if !job.requested_outputs.contains(&kind) {
-                return Err(PipelineError::Provider(format!("Gemini returned unrequested asset kind: {}", asset.kind)));
+                return Err(PipelineError::Provider(format!(
+                    "Gemini returned unrequested asset kind: {}",
+                    asset.kind
+                )));
             }
             assets.push(ContentAsset {
                 kind,
@@ -304,7 +408,10 @@ impl ContentGenerator for GeminiClient {
                 return Err(PipelineError::MissingOutput(expected.clone()));
             }
         }
-        Ok(GeneratedContent { job_id: job.id, assets })
+        Ok(GeneratedContent {
+            job_id: job.id,
+            assets,
+        })
     }
 }
 
@@ -322,12 +429,18 @@ mod tests {
 
     #[test]
     fn removes_json_markdown_fences() {
-        assert_eq!(strip_json_fence("```json\n{\"ok\":true}\n```"), "{\"ok\":true}");
+        assert_eq!(
+            strip_json_fence("```json\n{\"ok\":true}\n```"),
+            "{\"ok\":true}"
+        );
     }
 
     #[test]
     fn api_key_is_not_part_of_endpoint_url() {
-        let endpoint = format!("https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent", "gemini-2.5-flash");
+        let endpoint = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+            "gemini-2.5-flash"
+        );
         assert!(!endpoint.contains("key="));
     }
 }
