@@ -301,7 +301,9 @@ impl GeminiClient {
         analysis: &VideoAnalysis,
     ) -> Result<Vec<ClipWindow>, PipelineError> {
         if analysis.transcript.is_empty() {
-            return Err(PipelineError::Provider("a transcript is required to suggest clips".into()));
+            return Err(PipelineError::Provider(
+                "a transcript is required to suggest clips".into(),
+            ));
         }
         let transcript = serde_json::to_string(&analysis.transcript)
             .map_err(|error| PipelineError::Provider(error.to_string()))?;
@@ -310,10 +312,15 @@ impl GeminiClient {
             analysis.duration_ms, transcript
         );
         let raw = self.generate_json(&prompt).await?;
-        let parsed: ClipSuggestionsPayload = serde_json::from_str(&raw)
-            .map_err(|error| PipelineError::Provider(format!("clip suggestions JSON could not be parsed: {error}")))?;
+        let parsed: ClipSuggestionsPayload = serde_json::from_str(&raw).map_err(|error| {
+            PipelineError::Provider(format!(
+                "clip suggestions JSON could not be parsed: {error}"
+            ))
+        })?;
         if parsed.clips.is_empty() || parsed.clips.len() > 8 {
-            return Err(PipelineError::Provider("Gemini returned an invalid number of clip suggestions".into()));
+            return Err(PipelineError::Provider(
+                "Gemini returned an invalid number of clip suggestions".into(),
+            ));
         }
         let mut previous_end = 0_u64;
         for clip in &parsed.clips {
@@ -324,7 +331,9 @@ impl GeminiClient {
                 || clip.title.trim().is_empty()
                 || clip.title.chars().count() > 100
             {
-                return Err(PipelineError::Provider("Gemini returned an invalid clip window".into()));
+                return Err(PipelineError::Provider(
+                    "Gemini returned an invalid clip window".into(),
+                ));
             }
             previous_end = clip.end_ms;
         }
