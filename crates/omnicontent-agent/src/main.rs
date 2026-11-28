@@ -12,13 +12,31 @@ async fn main() {
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(8788);
+    let database_url = std::env::var("MITRA_CONTENT_DATABASE_URL")
+        .unwrap_or_else(|_| "sqlite://data/omnicontent.db".to_owned());
+
+    if database_url.starts_with("sqlite://") {
+        if let Err(error) = std::fs::create_dir_all("data") {
+            tracing::error!(%error, "could not create database directory");
+            std::process::exit(1);
+        }
+    }
+
+    let state = match AppState::open(&database_url).await {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::error!(%error, "could not initialize content database");
+            std::process::exit(1);
+        }
+    };
+
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .expect("failed to bind local content-agent listener");
 
-    tracing::info!(%address, "MITRA OmniContent Rust agent listening");
-    axum::serve(listener, router(AppState::default()))
+    tracing::info!(%address, %database_url, "MITRA OmniContent Rust agent listening");
+    axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
