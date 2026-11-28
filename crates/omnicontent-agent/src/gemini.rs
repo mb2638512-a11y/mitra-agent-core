@@ -355,7 +355,7 @@ impl GeminiClient {
         let source = serde_json::to_string(transcript)
             .map_err(|error| PipelineError::Provider(error.to_string()))?;
         let prompt = format!(
-            "Translate only the text of each subtitle cue into {target_language}. Preserve the exact number, order, start_ms and end_ms of every cue. Do not merge, split, omit or add cues. Keep names and meaning accurate. Return JSON only as {{\\"segments\\":[{{\\"start_ms\\":0,\\"end_ms\\":1,\\"text\\":\\"translated text\\"}}]}}. Source cues: {source}"
+            "Translate only the text of each subtitle cue into {target_language}. Preserve the exact number, order, start_ms and end_ms of every cue. Do not merge, split, omit or add cues. Keep names and meaning accurate. Return JSON only as {{\"segments\":[{{\"start_ms\":0,\"end_ms\":1,\"text\":\"translated text\"}}]}}. Source cues: {source}"
         );
         #[derive(Deserialize)]
         struct TranslationPayload { segments: Vec<TranscriptSegment> }
