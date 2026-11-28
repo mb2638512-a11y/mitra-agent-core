@@ -70,6 +70,8 @@ pub enum AgentError {
     InvalidTransition,
     #[error("database error: {0}")]
     Database(String),
+    #[error("content provider error: {0}")]
+    Provider(String),
 }
 
 #[derive(Clone)]
@@ -140,7 +142,7 @@ impl AppState {
         }).collect()
     }
 
-    /// Enforce a forward-only lifecycle and persist every accepted transition.
+    pub async fn save_generated_assets(&self, id: Uuid, assets: Vec<ContentAsset>) -> Result<ContentJob, AgentError> {\n        let mut job = self.get_job(id).await?;\n        if job.status != JobStatus::GeneratingAssets { return Err(AgentError::InvalidTransition); }\n        job.assets = assets;\n        job.status = JobStatus::ReadyForReview;\n        job.updated_at_unix = unix_now();\n        let payload = serde_json::to_string(&job).map_err(|error| AgentError::Database(error.to_string()))?;\n        let result = sqlx::query("UPDATE content_jobs SET payload = ? WHERE id = ?")\n            .bind(payload).bind(id.to_string()).execute(&self.pool).await\n            .map_err(|error| AgentError::Database(error.to_string()))?;\n        if result.rows_affected() == 0 { return Err(AgentError::NotFound); }\n        Ok(job)\n    }\n\n    /// Enforce a forward-only lifecycle and persist every accepted transition.
     pub async fn transition(&self, id: Uuid, next: JobStatus) -> Result<ContentJob, AgentError> {
         let mut job = self.get_job(id).await?;
         let allowed = matches!(
@@ -205,7 +207,7 @@ fn api_error(error: AgentError) -> (StatusCode, Json<serde_json::Value>) {
         AgentError::InvalidTransition | AgentError::InvalidUrl(_) | AgentError::HttpsRequired =>
             StatusCode::BAD_REQUEST,
         AgentError::PrivateHost => StatusCode::FORBIDDEN,
-        AgentError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        AgentError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,\n        AgentError::Provider(_) => StatusCode::BAD_GATEWAY,
     };
     (status, Json(serde_json::json!({ "error": error.to_string() })))
 }
@@ -219,6 +221,38 @@ async fn create_content_job(
 ) -> Result<(StatusCode, Json<ContentJob>), (StatusCode, Json<serde_json::Value>)> {
     state.create_job(request).await
         .map(|job| (StatusCode::ACCEPTED, Json(job))).map_err(api_error)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GenerateRequest {
+    /// Transcript, captions or text context. This endpoint does not fetch video bytes.
+    pub source_context: String,
+}
+
+async fn generate_content(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<GenerateRequest>,
+) -> Result<Json<ContentJob>, (StatusCode, Json<serde_json::Value>)> {
+    if request.source_context.trim().is_empty() {
+        return Err(api_error(AgentError::InvalidUrl("source_context cannot be empty".into())));
+    }
+    let result = async {
+        let job = state.get_job(id).await?;
+        if job.status != JobStatus::Queued {
+            return Err(AgentError::InvalidTransition);
+        }
+        state.transition(id, JobStatus::Analyzing).await?;
+        let generator = crate::gemini::GeminiClient::from_env()
+            .map_err(|error| AgentError::Provider(error.to_string()))?;
+        let analysis = crate::pipeline::ContentGenerator::analyze(&generator, &job, &request.source_context)
+            .await.map_err(|error| AgentError::Provider(error.to_string()))?;
+        state.transition(id, JobStatus::GeneratingAssets).await?;
+        let generated = crate::pipeline::ContentGenerator::generate(&generator, &job, &analysis)
+            .await.map_err(|error| AgentError::Provider(error.to_string()))?;
+        state.save_generated_assets(id, generated.assets).await
+    }.await;
+    result.map(Json).map_err(api_error)
 }
 
 async fn list_content_jobs(
@@ -238,7 +272,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/api/v1/content/atomize", post(create_content_job))
         .route("/api/v1/content", get(list_content_jobs))
-        .route("/api/v1/content/:id", get(get_content_job))
+        .route("/api/v1/content/:id", get(get_content_job))\n        .route("/api/v1/content/:id/generate", post(generate_content))
         .with_state(state)
 }
 
